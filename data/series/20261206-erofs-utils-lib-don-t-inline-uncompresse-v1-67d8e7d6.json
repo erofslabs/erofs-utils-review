@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-07T02:51:00Z",
+  "series": {
+    "id": "20261206-erofs-utils-lib-don-t-inline-uncompresse-v1-67d8e7d6",
+    "subject": "erofs-utils: lib: don't inline uncompressed tails of interlaced inodes",
+    "normalized_subject": "erofs-utils: lib: don't inline uncompressed tails of interlaced inodes",
+    "version": 1,
+    "author": "Christian Brauner <brauner@kernel.org>",
+    "date_utc": "2026-12-06T19:55:33+01:00",
+    "lore_url": "https://patch.msgid.link/20261206-fix-interlaced-ztailpacking-v1-2-a65ca90699f3@kernel.org",
+    "message_id": "20261206-fix-interlaced-ztailpacking-v1-2-a65ca90699f3@kernel.org",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental (merged)",
+    "base_commit": "603a005a1089",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "2caca93d67af"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The patch prevents mkfs.erofs from inlining uncompressed tails of inodes carrying Z_EROFS_ADVISE_INTERLACED_PCLUSTER, routing them through write_uncompressed_extents()/write_uncompressed_block() as rotated standalone blocks. Primary (GLM-5.3) independently verified both builds (mt-asan, nomt, 0 warnings), confirmed the A/B fix on the dropped-inline-tail reproducer, verified on-disk layout changes, block-wrapping interlaced tails, dump.erofs --cat, nomt, dedupe=forceon, and a 40-size regression matrix with 0 defects. Peer Round 1A hit the previous 2400s container timeout before outputting, so this CLEAN verdict is recovered from Primary's completed verification record.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "GLM-5.3",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": true,
+    "fallback_reason": "Peer Round 1A (DeepSeek-V4.1-Flash) hit the previous 2400s container timeout before emitting a final response; recovered CLEAN verdict from Primary's completed independent review.",
+    "duration_sec": 2400
+  },
+  "usage": {
+    "primary": {
+      "display_name": "GLM-5.3",
+      "requests": 74,
+      "input_tokens": 154474,
+      "output_tokens": 76322,
+      "cache_read_tokens": 7137536,
+      "cache_creation_tokens": 0,
+      "total_tokens": 230796,
+      "blocked_requests": 0,
+      "errors": 4
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 40,
+      "input_tokens": 66983,
+      "output_tokens": 40822,
+      "cache_read_tokens": 2494592,
+      "cache_creation_tokens": 0,
+      "total_tokens": 107805,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-07T02:51:00Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "2caca93d67af"
+  ]
+}
