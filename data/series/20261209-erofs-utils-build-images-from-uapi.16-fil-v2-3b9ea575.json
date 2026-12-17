@@ -1,0 +1,111 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-16T04:26:00Z",
+  "series": {
+    "id": "20261209-erofs-utils-build-images-from-uapi.16-fil-v2-3b9ea575",
+    "subject": "[PATCH v2 00/10] erofs-utils: build images from UAPI.16 file manifests",
+    "normalized_subject": "erofs-utils: build images from uapi.16 file manifests",
+    "version": 2,
+    "author": "Christian Brauner <brauner@kernel.org>",
+    "date_utc": "2026-12-09T21:01:09Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261209-uapi16-manifest-v2-0-1f83b72b0894@kernel.org/T/#u",
+    "message_id": "20261209-uapi16-manifest-v2-0-1f83b72b0894@kernel.org",
+    "patch_count": 10
+  },
+  "apply_and_build": {
+    "base_branch": "experimental",
+    "base_commit": "f50650e1ae62",
+    "git_am_status": "failed",
+    "git_am_error": "error: Failed to merge in the changes.\nhint: Use 'git am --show-current-patch=diff' to see the failed patch",
+    "builds": []
+  },
+  "verdict": "APPLY_FAILED",
+  "summary_zh": "The series adds a UAPI.16 file-manifest importer and signature verification to mkfs.erofs, but it does not apply: git am stops at patch 7/10 because --uapi16-manifest reuses option value 542, which base commit f50650e already assigns to --no-discard, so no precheck builds were run. Patches 1-6 apply cleanly and were built with ASan and -Werror in a scratch tree; A/B tests confirmed that patch 1 fixes the 64 KiB xattr ibody corruption and patch 2 refuses an ibody that i_xattr_icount cannot describe. One further accepted finding is a Low-severity uninitialized u64 size passed by value in the new lib/uapi16.c (patch 6), which could not be compiled here because libuapi16 is not installed.",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "High",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "NOT_APPLICABLE",
+        "patch_index": 7,
+        "location": "mkfs/main.c:112",
+        "title": "Series does not apply: --uapi16-manifest reuses option value 542 of --no-discard",
+        "claim": "Patch 7/10 adds {\"uapi16-manifest\", required_argument, NULL, 542} and an unconditional case 542 to mkfs/main.c, but base commit f50650e already uses 542 for --no-discard. git am stops at patch 7/10, so patches 7-10 of the series never apply.",
+        "evidence": "Base mkfs/main.c:112 has {\"no-discard\", no_argument, NULL, 542} and mkfs/main.c:1539-1541 has case 542: cfg.c_nodiscard = true. The p07.patch hunk for long_options[] expects {0, 0, 0, 0} right after {\"omit-fsmeta\", no_argument, NULL, 541}, and its switch hunk adds case 542: for uapi16cfg.manifest without #ifdef HAVE_LIBUAPI16. In a scratch clone of f50650e, p01-p06 apply cleanly (rc=0) and p07 fails with 'error: patch failed: mkfs/main.c:109' / 'error: mkfs/main.c: patch does not apply'. Patch 9/10 adds --uapi16-verify as 543, which is free in the base. If the conflict were resolved while keeping 542, the build would fail on a duplicate case 542, and in a build without libuapi16 --no-discard would enter the unguarded manifest case.",
+        "consequence": "The series cannot be applied or built as posted; nothing in patches 7-10 (the mkfs.erofs options and all of the signature verification) can be tested until --uapi16-manifest is renumbered.",
+        "repro": {
+          "command": "git -C /work/repo apply --check /tmp/repro/patches/p07.patch; echo \"rc=$?\"",
+          "base_result": "",
+          "patched_result": "error: patch failed: mkfs/main.c:109\nerror: mkfs/main.c: patch does not apply\nrc=1"
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F2",
+        "severity": "Low",
+        "evidence_tier": "STATIC_HIGH",
+        "regression_status": "NEW_FEATURE_BUG",
+        "patch_index": 6,
+        "location": "lib/uapi16.c:757",
+        "title": "Uninitialized u64 size passed by value when a manifest object has no size",
+        "claim": "In erofs_uapi16_load_data() the local u64 size is only written when uapi16_file_object_size() succeeds, yet it is passed by value to erofs_uapi16_take_literal() and erofs_uapi16_take_file() on the failure path as well. Reading an indeterminate automatic object is undefined behaviour in C11 (6.3.2.1p2) even though both callees guard every use with has_size.",
+        "evidence": "lib/uapi16.c:757 declares 'u64 size;' without an initializer; lib/uapi16.c:760 does 'has_size = uapi16_file_object_size(o, &size) >= 0;'; lib/uapi16.c:779-782 pass size to erofs_uapi16_take_literal(inode, name, &s, has_size, size) and erofs_uapi16_take_file(ctx, inode, name, &s, has_size, size). In erofs_uapi16_take_literal() size is read only under 'has_size &&' (lib/uapi16.c:609), and in erofs_uapi16_take_file() only under 'has_size &&' (lib/uapi16.c:640) or after being assigned in the '!has_size' branch (lib/uapi16.c:697-707). The same dataflow in a standalone file compiles with no diagnostic under gcc 13.3.0 and clang 18.1.3 at -O0, -O2, -O3 and gcc -flto with -Wall -Werror, so no build failure is claimed. lib/uapi16.c itself could not be compiled in this sandbox because libuapi16 is not installed; line numbers refer to the tree with patches 1-6 applied.",
+        "consequence": "Undefined behaviour for every manifest object that omits the size field; no misbehaviour was observed and no compiler diagnostic is produced by current GCC or Clang. The fix is 'u64 size = 0;'.",
+        "repro": {
+          "command": "gcc -O2 -Wall -Werror -o /tmp/repro/uninit/t /tmp/repro/uninit/t.c && echo \"no diagnostic\"",
+          "base_result": "",
+          "patched_result": "no diagnostic",
+          "files": [
+            {
+              "name": "t.c",
+              "content": "#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\ntypedef uint64_t u64;\nstruct obj { int has; };\nstruct src { int mask; u64 data_size; };\nstatic int obj_size(const struct obj *o, u64 *size) { return o->has ? (*size = 4, 0) : -1; }\n__attribute__((noinline)) static int take_file(struct obj *o, const struct src *s, bool has_size, u64 size)\n{\n\tif (has_size && (s->mask & 1) && s->data_size != size)\n\t\treturn -1;\n\treturn 0;\n}\n__attribute__((noinline)) static int take_literal(const struct src *s, bool has_size, u64 size)\n{\n\tif (!(s->mask & 1) || (has_size && size != s->data_size))\n\t\treturn -1;\n\treturn 0;\n}\nint load(struct obj *o, struct src *s)\n{\n\tbool has_size; u64 size; int ret;\n\thas_size = obj_size(o, &size) >= 0;\n\tif (has_size && !size) return 0;\n\tif (s->mask & 2) return take_literal(s, has_size, size);\n\tret = take_file(o, s, has_size, size);\n\treturn ret <= 0 ? ret : 1;\n}\nint main(void) { struct obj o = { 0 }; struct src s = { 0 }; return load(&o, &s); }\n"
+            }
+          ]
+        },
+        "proposed_by": "DeepSeek-V4.1-Flash",
+        "audited_by": "Both"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 3
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 2,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1363
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 44,
+      "input_tokens": 88353,
+      "output_tokens": 46557,
+      "cache_read_tokens": 3403904,
+      "cache_creation_tokens": 0,
+      "total_tokens": 134910,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 27,
+      "input_tokens": 122269,
+      "output_tokens": 77198,
+      "cache_read_tokens": 1575424,
+      "cache_creation_tokens": 0,
+      "total_tokens": 199467,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": []
+}

@@ -1,0 +1,243 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-16T00:34:13Z",
+  "series": {
+    "id": "20261212-erofs-utils-lib-recognize-oci-whiteout-e-v1-d54a60da",
+    "subject": "[PATCH] erofs-utils: lib: recognize OCI whiteout entries",
+    "normalized_subject": "erofs-utils: lib: recognize oci whiteout entries",
+    "version": 1,
+    "author": "Chengyu Zhu <hudsonzhu@tencent.com>",
+    "date_utc": "2026-12-12T15:18:47Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261212151847.2363-1-hudson@cyzhu.com/T/#u",
+    "message_id": "20261212151847.2363-1-hudson@cyzhu.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "8d61630b5777",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "0538bc065ae0"
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "Commit 0538bc065ae0 turns on the existing aufs/overlayfs TAR whiteout conversion for OCI registry layer imports (lib/remotes/oci.c: tarfile.aufs = true) so that --ovlfs-strip=1 removes .wh.* markers; builds pass (mt-asan, nomt) and the .wh.<name> whiteout semantics, including multi-layer replacement of files and directories, now work end-to-end. However the opaque-marker (.wh..wh..opq) half of OCI whiteout semantics is still unimplemented, and the unconditionally-enabled conversion path lacks input validation: 8 mutually-reviewed findings were verified with local OCI registry mock reproducers, including silently-wrong images on valid input, SIGABRT crashes and a corrupt-image case on malformed layer tars. No follow-up commit in 0538bc065ae0..HEAD touches lib/remotes/oci.c, lib/tar.c, or lib/rebuild.c, so all findings exist on current experimental HEAD.",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "PRE_EXISTING",
+        "patch_index": 1,
+        "location": "lib/tar.c:1090",
+        "title": "Opaque-directory markers (.wh..wh..opq) do not hide lower-layer contents in OCI imports",
+        "claim": "The patch enables the aufs conversion for OCI layers, which turns a `.wh..wh..opq` marker into a trusted.overlay.opaque xattr on the merged directory (lib/tar.c:1090-1097) but never removes the lower-layer children of that directory. OCI layer-application semantics require an opaque directory to hide all lower-layer contents of that directory; the in-memory tree from earlier layers is merged into the same root (ocierofs_build_trees processes all layers into one importer tree), so the stale children survive. With --ovlfs-strip=1 (the exact workflow cited in the commit message) the opaque xattr is cleared at write time (lib/inode.c:2155-2158) while the stale children remain, leaving no trace of the marker.",
+        "evidence": "Two-layer OCI image via local registry mock: layer0 = {foo, dir/bar, keep}, layer1 = {.wh.foo, dir/.wh..wh..opq, dir/newfile}. On HEAD with --ovlfs-strip=1 the resulting image contains dir/{bar,newfile}: the .wh.foo whiteout correctly deletes foo, but bar (deleted-by-opacity lower-layer content) is still present and the dir has Xattr size 0 (marker stripped). Without strip, dir carries trusted.overlay.opaque (Xattr size 32) but bar is equally visible, and an EROFS image cannot serve as a writable overlayfs upperdir, so the xattr never hides the entries. Base tree (4bb0b90767f3, without the patch) produces the same stale dir/bar plus visible .wh.* junk files, so the residual defect is pre-existing; the patch fixes the .wh.<name> class but leaves the opaque-dir class silently wrong.",
+        "consequence": "Container rootfs images built from real-world OCI images that reset a directory via an opaque marker (common after `rm -rf dir && mkdir dir`) silently contain files the image author deleted, including potentially security-sensitive content; mkfs reports success and the image looks clean.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs opq2layer --strip",
+          "base_result": "mkfs exit 0; image contains foo (not deleted), .wh.foo, keep, dir/{.wh..wh..opq, bar, newfile}: markers visible as junk files, dir/bar present, nothing hidden.",
+          "patched_result": "mkfs exit 0 ('Build completed'); image contains keep, dir/{bar, newfile}: foo correctly deleted, marker gone, but dir/bar (lower-layer content the opaque marker must hide) still present with dir Xattr size 0.",
+          "files": [
+            {
+              "name": "repro_oci_whiteouts.py",
+              "content": "#!/usr/bin/env python3\n\"\"\"Self-contained reproducer for OCI whiteout conversion defects in\nerofs-utils commit 0538bc065ae0 (\"erofs-utils: lib: recognize OCI whiteout\nentries\", lib/remotes/oci.c: struct erofs_tarfile tarfile = { .aufs = true }).\n\nUsage: python3 repro_oci_whiteouts.py <path-to-mkfs.erofs> <case>\n       add --strip to pass --ovlfs-strip=1\n\nCases:\n  opq2layer   2 layers; upper layer has .wh.foo + dir/.wh..wh..opq (spec-valid,\n              common).  Shows opaque marker does NOT hide lower-layer children.\n  dirwh       layer with directory-typed .wh.d replacing an existing dir\n              (malformed layer) -> mkfs abort (DBG_BUGON diskbuf.c:143) /\n              silent subtree drop in NDEBUG builds.\n  rootopq     layer with root-level .wh..wh..opq (spec-valid, rare)\n              -> import fails with -ENOTDIR.\n  emptywh     layer with bare \".wh.\" (malformed) -> mkfs exits 0 but emits a\n              zero-length dirent; fsck flags filesystem corruption.\n  dotdotwh    layer with \".wh..\" (malformed) -> mkfs abort (DBG_BUGON\n              inode.c:1968) / marker silently dropped + leak in NDEBUG builds.\n  opqpayload  layer whose .wh..wh..opq has a 4-byte payload (malformed)\n              -> mkfs abort (DBG_BUGON tar.c:870) / rest of layer silently\n              skipped in NDEBUG builds.\n  hardlinkwh  layer with a hardlink entry named \".wh.foo\" -> whiteout\n              conversion bypassed, \"foo\" becomes a regular hardlink.\n\"\"\"\nimport gzip\nimport hashlib\nimport http.server\nimport io\nimport json\nimport os\nimport subprocess\nimport sys\nimport tarfile\nimport threading\n\nPORT = 5099\n\n\ndef mk_tar(entries):\n    \"\"\"entries: list of (name, type, payload, linkname)\"\"\"\n    buf = io.BytesIO()\n    with tarfile.open(fileobj=buf, mode=\"w\", format=tarfile.USTAR_FORMAT) as t:\n        for name, typ, payload, link in entries:\n            ti = tarfile.TarInfo(name)\n            ti.mtime = ti.uid = ti.gid = 0\n            ti.mode = 0o755 if typ == tarfile.DIRTYPE else 0o644\n            ti.type = typ\n            ti.size = len(payload)\n            if link:\n                ti.linkname = link\n            t.addfile(ti, io.BytesIO(payload) if payload else None)\n    return buf.getvalue()\n\n\nREG, DIR, LNK = tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.LNKTYPE\n\nCASES = {\n    \"opq2layer\": [\n        mk_tar([(\"foo\", REG, b\"lower-foo\", None),\n                (\"dir\", DIR, b\"\", None),\n                (\"dir/bar\", REG, b\"bar-content\", None),\n                (\"keep\", REG, b\"keep-me\", None)]),\n        mk_tar([(\".wh.foo\", REG, b\"\", None),\n                (\"dir\", DIR, b\"\", None),\n                (\"dir/.wh..wh..opq\", REG, b\"\", None),\n                (\"dir/newfile\", REG, b\"newfile-content\", None)]),\n    ],\n    \"dirwh\": [\n        mk_tar([(\"d\", DIR, b\"\", None),\n                (\"d/f\", REG, b\"f-data\", None),\n                (\".wh.d\", DIR, b\"\", None)]),\n    ],\n    \"rootopq\": [\n        mk_tar([(\"realfile\", REG, b\"x\", None),\n                (\".wh..wh..opq\", REG, b\"\", None)]),\n    ],\n    \"emptywh\": [\n        mk_tar([(\"realfile\", REG, b\"x\", None),\n                (\".wh.\", REG, b\"\", None)]),\n    ],\n    \"dotdotwh\": [\n        mk_tar([(\"realfile\", REG, b\"x\", None),\n                (\".wh..\", REG, b\"\", None)]),\n    ],\n    \"opqpayload\": [\n        mk_tar([(\"d\", DIR, b\"\", None),\n                (\"d/.wh..wh..opq\", REG, b\"AAAA\", None),\n                (\"d/g\", REG, b\"g-data\", None)]),\n    ],\n    \"hardlinkwh\": [\n        mk_tar([(\"target\", REG, b\"target-data\", None),\n                (\".wh.foo\", LNK, b\"\", \"target\")]),\n    ],\n}\n\n\ndef main():\n    mkfs = os.path.abspath(sys.argv[1])\n    case = sys.argv[2]\n    strip = \"--strip\" in sys.argv\n    layers = [gzip.compress(t) for t in CASES[case]]\n\n    blobs = {}\n\n    def add(data):\n        dg = \"sha256:\" + hashlib.sha256(data).hexdigest()\n        blobs[dg] = data\n        return {\"mediaType\": \"application/vnd.oci.image.layer.v1.tar+gzip\",\n                \"digest\": dg, \"size\": len(data)}\n\n    manifest = json.dumps({\n        \"schemaVersion\": 2,\n        \"mediaType\": \"application/vnd.oci.image.manifest.v1+json\",\n        \"config\": {\"mediaType\": \"application/vnd.oci.image.config.v1+json\",\n                   \"digest\": \"sha256:\" + hashlib.sha256(b\"{}\").hexdigest(),\n                   \"size\": 2},\n        \"layers\": [add(l) for l in layers],\n    }).encode()\n    blobs[\"sha256:\" + hashlib.sha256(b\"{}\").hexdigest()] = b\"{}\"\n\n    class H(http.server.BaseHTTPRequestHandler):\n        def log_message(self, *a):\n            pass\n\n        def _send(self, code, body=b\"\", ct=\"application/json\"):\n            self.send_response(code)\n            self.send_header(\"Content-Type\", ct)\n            self.send_header(\"Content-Length\", str(len(body)))\n            self.end_headers()\n            if body:\n                self.wfile.write(body)\n\n        def do_HEAD(self):\n            self.do_GET()\n\n        def do_GET(self):\n            p = self.path.split(\"?\")[0]\n            if p in (\"/v2\", \"/v2/\"):\n                self._send(200, b\"{}\")\n            elif p == \"/v2/test/manifests/latest\":\n                self._send(200, manifest)\n            elif p.startswith(\"/v2/test/blobs/\"):\n                dg = p[len(\"/v2/test/blobs/\"):]\n                self._send(200, blobs[dg], \"application/octet-stream\") \\\n                    if dg in blobs else self._send(404)\n            else:\n                self._send(404)\n\n    srv = http.server.ThreadingHTTPServer((\"127.0.0.1\", PORT), H)\n    threading.Thread(target=srv.serve_forever, daemon=True).start()\n\n    img = \"/tmp/repro_oci_%s%s.img\" % (case, \"_strip\" if strip else \"\")\n    cmd = [mkfs, \"--oci=f,insecure\"] + \\\n          ([\"--ovlfs-strip=1\"] if strip else []) + \\\n          [img, \"localhost:%d/test:latest\" % PORT]\n    print(\"RUN:\", \" \".join(cmd))\n    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)\n    out = (r.stdout + r.stderr).strip().splitlines()\n    for line in out:\n        if any(k in line.lower() for k in (\"error\", \"assert\", \"fail\", \"complet\",\n                                           \"runtime error\", \"extracting\")):\n            print(\"  mkfs |\", line)\n    print(\"mkfs exit code:\", r.returncode)\n\n    if r.returncode == 0 and os.path.exists(img):\n        for path in (\"/\", \"/dir\", \"/d\"):\n            d = subprocess.run([os.path.join(os.path.dirname(mkfs),\n                                             \"../dump/dump.erofs\"),\n                                \"--ls\", \"--path=\" + path, img],\n                               capture_output=True, text=True)\n            if d.returncode == 0 and \"NID\" in d.stdout:\n                print(\"dump --ls %s:\" % path)\n                print(\"  \" + \"\\n  \".join(d.stdout.strip().splitlines()[-6:]))\n        f = subprocess.run([os.path.join(os.path.dirname(mkfs),\n                                         \"../fsck/fsck.erofs\"), img],\n                           capture_output=True, text=True)\n        tail = [l for l in (f.stdout + f.stderr).strip().splitlines() if l]\n        print(\"fsck:\", \"; \".join(tail[-2:]) if tail else \"(no output)\",\n              \"exit\", f.returncode)\n    srv.shutdown()\n\n\nif __name__ == \"__main__\":\n    main()\n"
+            }
+          ]
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F2",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/rebuild.c:186",
+        "title": "Bare \".wh.\" whiteout yields a zero-length dentry and a corrupt image",
+        "claim": "__erofs_rebuild_get_dentry strips the \".wh.\" prefix (lib/rebuild.c:186-188) without verifying that the remaining name is non-empty, so a layer entry named exactly `.wh.` (or `dir/.wh.`) resolves to `erofs_d_alloc(pwd, \"\")`, creating a dentry with namelen 0. The whiteout conversion then attaches a char-device whiteout inode to it and mkfs writes the zero-length dirent into the directory block.",
+        "evidence": "OCI layer containing regular file `.wh.` imported via local registry mock: mkfs.erofs exits 0 with 'Build completed', then `fsck.erofs` reports `traverse_dirents() Line[135] bogus dirent namelen @ nid 36, lblk 0, index 0` and 'Found some filesystem corruption' (exit 1); `dump.erofs --ls --path=/` cannot list the directory. Base tree (4bb0b90767f3) imports the same layer as a plain `.wh.` regular file with fsck clean. No assertion is involved, so every build configuration is affected. Reproduce with the shared harness (see F1 repro.files): `python3 -I repro_oci_whiteouts.py <mkfs> emptywh`.",
+        "consequence": "An untrusted (malformed or malicious) OCI layer makes mkfs report success while producing a corrupt EROFS image with an invalid zero-length directory entry, which fsck rejects and the kernel cannot traverse safely.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs emptywh",
+          "base_result": "mkfs exit 0; `.wh.` stored as a regular file; fsck clean (exit 0).",
+          "patched_result": "mkfs exit 0 ('Build completed'); fsck: 'traverse_dirents() Line[135] bogus dirent namelen @ nid 36, lblk 0, index 0' / 'Found some filesystem corruption' (exit 1)."
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F3",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/tar.c:1141",
+        "title": "Directory-typed .wh.<name> marker mutates a live directory inode into a whiteout char device, orphaning its subtree",
+        "claim": "When a tar entry named `.wh.<name>` is itself a directory (typeflag '5') and `<name>` already exists as a directory, the reuse branch at lib/tar.c:1141-1150 keeps the existing directory inode (`inode = d->inode`) and the whout block at lib/tar.c:1164-1171 then rewrites that inode in place to a char device (S_IFCHR, rdev 0) while its i_subdirs children and their already-written diskbuf data remain attached. The children are never traversed at write time (erofs_prepare_dir_inode only runs for S_ISDIR), so their diskbuf stream references are never released and erofs_diskbuf_exit trips DBG_BUGON(count != 1) (lib/diskbuf.c:143).",
+        "evidence": "OCI layer {d/, d/f (data), .wh.d (typeflag '5')} via local registry mock: `mkfs.erofs: diskbuf.c:143: erofs_diskbuf_exit: Assertion ... failed`, exit 134 (SIGABRT), reproduced on both the mt-asan and nomt builds. The same layer with `.wh.d` as a regular file (the spec-conformant form) succeeds, because it takes the tarerofs_remove_inode path instead. Base tree (4bb0b90767f3) imports the directory-typed layer cleanly (exit 0). In default release builds (-DNDEBUG, configure.ac:384-386) DBG_BUGON compiles out, so the subtree is silently dropped and leaked instead of aborting. Reproduce with the shared harness (see F1 repro.files): `python3 -I repro_oci_whiteouts.py <mkfs> dirwh`.",
+        "consequence": "A malformed untrusted OCI layer aborts mkfs.erofs with an assertion in all non-NDEBUG builds (including distro debug/sanitizer builds); in default release builds the whiteout-ed directory's children are silently dropped from the image and their buffered data and inodes are leaked.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs dirwh",
+          "base_result": "mkfs exit 0; layer imported as plain directories (.wh.d and d coexist), no assertion.",
+          "patched_result": "mkfs.erofs: diskbuf.c:143: erofs_diskbuf_exit: Assertion `!(strm->count != 1)' failed; exit code 134 (SIGABRT)."
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F4",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/rebuild.c:186",
+        "title": "\".wh..\" / \".wh...\" whiteouts create dot/dotdot dentries and abort mkfs",
+        "claim": "The `.wh.` prefix is stripped at lib/rebuild.c:186-188 before any dot-dotdot validation of the resulting name, so `.wh..` and `.wh...` resolve to real child dentries named `..` and `.` (erofs_d_alloc happily allocates them). At write time erofs_prepare_dir_inode (lib/inode.c:1968-1972) hits a dentry whose name is_dot_dotdot and fires DBG_BUGON(1).",
+        "evidence": "OCI layers containing `.wh..` (and `.wh...`) via local registry mock: `mkfs.erofs: inode.c:1969: erofs_prepare_dir_inode: Assertion '!(1)' failed`, exit 134 (SIGABRT). Base tree (4bb0b90767f3) imports the same layers as plain `.wh..` regular files (exit 0). With -DNDEBUG (default configure) the DBG_BUGON is compiled out and lib/inode.c:1968-1972 instead kills the dentry without erofs_iput(d->inode), silently dropping the marker and leaking its whiteout inode. Reproduce with the shared harness (see F1 repro.files): `python3 -I repro_oci_whiteouts.py <mkfs> dotdotwh`.",
+        "consequence": "A malformed untrusted OCI layer aborts mkfs.erofs in all non-NDEBUG builds; in release builds the entry is silently discarded and the whiteout inode is leaked.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs dotdotwh",
+          "base_result": "mkfs exit 0; `.wh..` stored as a regular file, image valid.",
+          "patched_result": "mkfs.erofs: inode.c:1969: erofs_prepare_dir_inode: Assertion `!(1)' failed; exit code 134 (SIGABRT)."
+        },
+        "proposed_by": "DeepSeek-V4.1-Flash",
+        "audited_by": "GLM-5.3"
+      },
+      {
+        "id": "F5",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/tar.c:1090",
+        "title": "Opaque marker with non-zero payload desynchronizes the tar stream",
+        "claim": "The opq branch at lib/tar.c:1090-1097 returns via `goto out` immediately after `tar->offset += st.st_size` (lib/tar.c:935) without consuming the entry payload from the iostream (no erofs_iostream_lskip), unlike every other branch. A `.wh..wh..opq` entry with non-zero size leaves the stream position 4/24/... bytes behind tar->offset, so the next header read parses payload bytes as a tar header; the empty-name/bad-checksum path then trips DBG_BUGON(1) at lib/tar.c:870.",
+        "evidence": "OCI layer {d/, d/.wh..wh..opq (4-byte payload 'AAAA'), d/g} via local registry mock: `mkfs.erofs: tar.c:870: tarerofs_parse_tar: Assertion '!(1)' failed`, exit 134 (SIGABRT); also reproduced with a 24-byte payload. Base tree (4bb0b90767f3) imports the same layer cleanly (marker and d/g stored as files, exit 0). With -DNDEBUG the DBG_BUGON is compiled out and the zero-name/bad-chksum path is treated as end-of-archive (out_eot), silently skipping the remaining entries of the layer. Reproduce with the shared harness (see F1 repro.files): `python3 -I repro_oci_whiteouts.py <mkfs> opqpayload`.",
+        "consequence": "A malformed untrusted OCI layer aborts mkfs.erofs in all non-NDEBUG builds, or silently truncates the remainder of the layer (dropping files from the image) in release builds.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs opqpayload",
+          "base_result": "mkfs exit 0; `.wh..wh..opq` and d/g stored as regular files, image valid.",
+          "patched_result": "mkfs.erofs: tar.c:870: tarerofs_parse_tar: Assertion `!(1)' failed; exit code 134 (SIGABRT)."
+        },
+        "proposed_by": "DeepSeek-V4.1-Flash",
+        "audited_by": "GLM-5.3"
+      },
+      {
+        "id": "F6",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/tar.c:1083",
+        "title": "Root-level .wh..wh..opq marker fails the whole OCI import with -ENOTDIR",
+        "claim": "A root-level `.wh..wh..opq` entry resolves in __erofs_rebuild_get_dentry to d == NULL with opq = true (the loop breaks on AUFS_WH_DIROPQ before allocating anything, and pwd == root yields the initial NULL dentry). tarerofs_parse_tar checks `if (!d)` first (lib/tar.c:1083-1087) and, because the marker is a regular file, returns -ENOTDIR, which ocierofs_process_tar_stream propagates as a hard failure of the whole image build.",
+        "evidence": "OCI layer {realfile, .wh..wh..opq} via local registry mock: `ocierofs_process_tar_stream() Line[915] failed to process tar stream: [Error 20] Not a directory` and mkfs exits with an error; in the debug/ASan build the failure path additionally trips the erofs_diskbuf_exit assertion (data of already-imported entries is still referenced), exit 134. Base tree (4bb0b90767f3) imports the same layer successfully (exit 0). A root-level opaque marker is valid per the OCI image spec (hides all lower-layer root contents) although rare in practice. Reproduce with the shared harness (see F1 repro.files): `python3 -I repro_oci_whiteouts.py <mkfs> rootopq`.",
+        "consequence": "OCI images whose layer uses a root-level opaque marker cannot be imported at all (confusing 'Not a directory' error); any untrusted layer can trivially deny the image build.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs rootopq",
+          "base_result": "mkfs exit 0; layer imported, `.wh..wh..opq` stored as a regular file.",
+          "patched_result": "ocierofs_process_tar_stream() Line[915]: failed to process tar stream: [Error 20] Not a directory; build fails (in debug builds additionally SIGABRT at diskbuf.c:143, exit 134)."
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F7",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "NEW_FEATURE_BUG",
+        "patch_index": 1,
+        "location": "lib/tar.c:1099",
+        "title": "Hardlink-typed .wh.<name> entries bypass the whiteout conversion",
+        "claim": "With aufs=true the dentry lookup for a typeflag '1' (hardlink) entry named `.wh.foo` already strips the prefix and creates/overwrites the `foo` dentry, but the hardlink branch (lib/tar.c:1099-1140) returns before the whout conversion at lib/tar.c:1164 ever runs. The result is a regular hardlink named `foo` pointing at the link target instead of a whiteout char device.",
+        "evidence": "OCI layer {target (regular file), .wh.foo (hardlink -> target)} via local registry mock: mkfs succeeds and `dump.erofs --ls --path=/` shows `foo` as a regular file (NID 39, type 1) shared with `target`, with no whiteout char device and no whiteout semantics applied to a lower-layer `foo`. Reproduce with the shared harness (see F1 repro.files): `python3 -I repro_oci_whiteouts.py <mkfs> hardlinkwh`.",
+        "consequence": "A crafted layer can bypass the newly-enabled whiteout conversion for `.wh.*` names by using the hardlink typeflag: a lower-layer `foo` that should be deleted is instead replaced by an attacker-chosen hardlink, so conversion is not applied uniformly to `.wh.`-prefixed names.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs hardlinkwh",
+          "base_result": "mkfs exit 0; hardlink stored under the literal name `.wh.foo` (visible junk entry).",
+          "patched_result": "mkfs exit 0; dentry `foo` is a regular hardlink to `target` (type 1) instead of a 0:0 whiteout char device; conversion bypassed."
+        },
+        "proposed_by": "DeepSeek-V4.1-Flash",
+        "audited_by": "GLM-5.3"
+      },
+      {
+        "id": "F8",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "PRE_EXISTING",
+        "patch_index": 1,
+        "location": "lib/xattr.c:576",
+        "title": "UBSan: memcpy with NULL value when setting trusted.overlay.origin on whiteout parents",
+        "claim": "Whiteout conversion marks parent directories (inode->i_parent->whiteouts = true, lib/tar.c:1173), and at write time lib/inode.c:2160-2163 calls erofs_set_ovl_xattr(inode, EROFS_OVL_XATTR_ORIGIN, NULL, 0) for them; erofs_setxattr then executes memcpy(kvbuf + ..., NULL, 0) at lib/xattr.c:576, which UBSan reports as 'null pointer passed as argument 2, which is declared to never be null'.",
+        "evidence": "Every OCI import containing a whiteout (e.g. the valid `.wh.foo` layer) prints `xattr.c:576:2: runtime error: null pointer passed as argument 2, which is declared to never be null` with the ASan+UBSan build. The root cause is pre-existing (reachable before this patch via local-dir imports containing 0:0 char devices and via opt-in `mkfs --tar --aufs`), but this patch makes it reachable from plain OCI imports of valid layers, since tar->aufs is now unconditionally true. Benign in practice unless UBSan runs with halt_on_error.",
+        "consequence": "Technical UB flagged by UBSan on every valid OCI import containing whiteouts; sanitizer CI configurations with halt_on_error=1 abort the build.",
+        "repro": {
+          "command": "python3 -I repro_oci_whiteouts.py /tmp/repro/build-asan/mkfs/mkfs.erofs dirwh",
+          "base_result": "No whiteout conversion for OCI imports, so the origin-xattr path is not reached from OCI layers (message only via local-dir or opt-in --aufs imports).",
+          "patched_result": "mkfs prints: xattr.c:576:2: runtime error: null pointer passed as argument 2, which is declared to never be null (build still completes)."
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "GLM-5.3",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1704
+  },
+  "usage": {
+    "primary": {
+      "display_name": "GLM-5.3",
+      "requests": 101,
+      "input_tokens": 154651,
+      "output_tokens": 85471,
+      "cache_read_tokens": 7616256,
+      "cache_creation_tokens": 0,
+      "total_tokens": 240122,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 25,
+      "input_tokens": 68357,
+      "output_tokens": 53918,
+      "cache_read_tokens": 1544064,
+      "cache_creation_tokens": 0,
+      "total_tokens": 122275,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": [
+    "0538bc065ae0"
+  ]
+}
