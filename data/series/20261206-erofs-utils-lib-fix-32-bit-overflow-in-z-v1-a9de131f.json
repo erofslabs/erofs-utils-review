@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-06T09:47:45Z",
+  "series": {
+    "id": "20261206-erofs-utils-lib-fix-32-bit-overflow-in-z-v1-a9de131f",
+    "subject": "[PATCH 1/2] erofs-utils: lib: fix 32-bit overflow in zstd destsize estimate",
+    "normalized_subject": "erofs-utils: lib: fix 32-bit overflow in zstd destsize estimate",
+    "version": 1,
+    "author": "Kel Modderman <kelvmod@gmail.com>",
+    "date_utc": "2026-12-06T08:26:21Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261206082622.2823236-1-kelvmod@gmail.com/T/#u",
+    "message_id": "20261206082622.2823236-1-kelvmod@gmail.com",
+    "patch_count": 2
+  },
+  "apply_and_build": {
+    "base_branch": "experimental",
+    "base_commit": "aa42697d3297",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The two one-line patches widen the destsize ratio-estimate product (dstsize * m) to 64 bits and clamp it to r - 1 in libzstd_compress_destsize() and libdeflate_compress_destsize(), fixing a 32-bit size_t wrap that degenerated the binary search into one byte of progress per full compression call. Both mt-asan and nomt full-feature builds pass with zero warnings, and base-vs-patched A/B on x86_64 yields byte-identical images for zstd and libdeflate (the new r - 1 clamp is subsumed by the loop-top clamp), while a size_t32 emulation harness confirms the old 8042-calls vs new 3-calls convergence behavior claimed by the commits. No accepted findings: the only peer-proposed item (a pre-existing 32-bit wrap in libdeflate's initial probe last_uncompressed_size * 15 / 16) was rejected because the compress queue caps destsize inputs at Z_EROFS_COMPR_QUEUE_SZ (8,192,000 bytes), making the required >286 MiB last_uncompressed_size unreachable.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 1
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "GLM-5.3",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 666
+  },
+  "usage": {
+    "primary": {
+      "display_name": "GLM-5.3",
+      "requests": 39,
+      "input_tokens": 66265,
+      "output_tokens": 31095,
+      "cache_read_tokens": 1398016,
+      "cache_creation_tokens": 0,
+      "total_tokens": 97360,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 14,
+      "input_tokens": 35519,
+      "output_tokens": 29407,
+      "cache_read_tokens": 443136,
+      "cache_creation_tokens": 0,
+      "total_tokens": 64926,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-06T23:42:43Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "4a595c5d608d",
+    "38ef5e0327f9"
+  ]
+}

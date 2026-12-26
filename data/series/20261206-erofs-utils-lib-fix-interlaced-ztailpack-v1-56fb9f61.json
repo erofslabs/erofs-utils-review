@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-07T02:51:00Z",
+  "series": {
+    "id": "20261206-erofs-utils-lib-fix-interlaced-ztailpack-v1-56fb9f61",
+    "subject": "erofs-utils: lib: fix interlaced ztailpacking pclusters",
+    "normalized_subject": "erofs-utils: lib: fix interlaced ztailpacking pclusters",
+    "version": 1,
+    "author": "Christian Brauner <brauner@kernel.org>",
+    "date_utc": "2026-12-06T19:55:32+01:00",
+    "lore_url": "https://patch.msgid.link/20261206-fix-interlaced-ztailpacking-v1-1-a65ca90699f3@kernel.org",
+    "message_id": "20261206-fix-interlaced-ztailpacking-v1-1-a65ca90699f3@kernel.org",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "2caca93d67af",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "603a005a1089"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The patch fixes the liberofs reader so interlaced-advise ztailpacking inline (EROFS_MAP_META) tails are read as SHIFTED plain data and interlaced decompression requires exactly one block, verified end-to-end (eliminating the pre-existing ASan heap-buffer-overflow read and silent corruption on inline tails, with both mt-asan and nomt builds passing with 0 warnings). The writer-side dropped-inline-tail and old-reader issue previously flagged when auditing 603a005a1089 in isolation is resolved on current experimental HEAD by companion patch 2/2 (2caca93d67af), so no unfixed defect remains on experimental HEAD.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 1
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "GLM-5.3",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1254
+  },
+  "usage": {
+    "primary": {
+      "display_name": "GLM-5.3",
+      "requests": 70,
+      "input_tokens": 101864,
+      "output_tokens": 45988,
+      "cache_read_tokens": 3820288,
+      "cache_creation_tokens": 0,
+      "total_tokens": 147852,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 25,
+      "input_tokens": 53236,
+      "output_tokens": 45112,
+      "cache_read_tokens": 1227008,
+      "cache_creation_tokens": 0,
+      "total_tokens": 98348,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-07T02:51:00Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "603a005a1089"
+  ]
+}

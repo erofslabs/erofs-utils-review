@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-07T02:58:20Z",
+  "series": {
+    "id": "20261126-erofs-utils-lib-persist-opaque-xattrs-fo-v1-cbbf08e7",
+    "subject": "erofs-utils: lib: persist opaque xattrs for incremental build",
+    "normalized_subject": "erofs-utils: lib: persist opaque xattrs for incremental build",
+    "version": 1,
+    "author": "Wenyuan Xu <sereno.xu@deepseek.com>",
+    "date_utc": "2026-11-26T05:42:58Z",
+    "lore_url": "https://patch.msgid.link/20261126054258.3859270-1-sereno.xu@deepseek.com",
+    "message_id": "20261126054258.3859270-1-sereno.xu@deepseek.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental (merged)",
+    "base_commit": "bf89f139e6de",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "a7cb9e32de42"
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "The patch applies cleanly and passes both mt-asan and nomt builds with zero warnings, and correctly persists trusted.overlay.opaque in tar/rebuild incremental builds. However, in local-directory incremental builds (--incremental=data --ovlfs-strip=0), setting trusted.overlay.opaque during erofs_prepare_dir_inode() before erofs_scan_file_xattrs() causes duplicate on-disk trusted.overlay.opaque xattr entries on directories that already carry the xattr (and -ENOSPC failure on the root directory), verified via an A/B reproducer and accepted by peer audit.",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/rebuild.c:752",
+        "title": "Duplicate trusted.overlay.opaque xattrs (and root ENOSPC) in localdir incremental builds",
+        "claim": "In local-directory incremental builds (mkfs.erofs --incremental=data --ovlfs-strip=0 <img.erofs> <upperdir>), calling erofs_set_ovl_xattr(..., EROFS_OVL_XATTR_OPAQUE, \"y\", 1) inside erofs_rebuild_basedir_dirent_iter() (lib/rebuild.c:752) and erofs_rebuild_load_basedir() (lib/rebuild.c:800) runs before erofs_scan_file_xattrs() (lib/inode.c:2150), producing duplicate on-disk trusted.overlay.opaque xattr entries whenever the upper local directory already carries trusted.overlay.opaque (and failing with -ENOSPC when this occurs on the root directory '/').",
+        "evidence": "In erofs_mkfs_handle_inode(), erofs_prepare_dir_inode() (lib/inode.c:2144) executes before erofs_scan_file_xattrs() (lib/inode.c:2149-2150, executed when !ctx->rebuild && !params->no_xattrs). The patch adds erofs_set_ovl_xattr(inode, EROFS_OVL_XATTR_OPAQUE, \"y\", 1) in erofs_rebuild_basedir_dirent_iter() (lib/rebuild.c:750-753, when an upper directory replaces a base whiteout, before the child is visited by erofs_mkfs_handle_inode()) and in erofs_rebuild_load_basedir() (lib/rebuild.c:799-800, when merging a base opaque directory including '/'). Subsequently, read_xattrs_from_file() (lib/xattr.c:510-518) reads trusted.overlay.opaque from the upper local directory and unconditionally calls erofs_inode_xattr_add(&inode->i_xattrs, item) without checking inode->opaque (unlike tarerofs_apply_xattrs() at lib/tar.c:422-424), and erofs_inode_xattr_add() (lib/xattr.c:421-442) inserts without deduplicating keys. In contrast, EROFS_OVL_XATTR_ORIGIN (lib/inode.c:2160) runs after erofs_scan_file_xattrs(), so erofs_set_ovl_xattr()'s flag check prevents duplicates. For '/', erofs_rebuild_load_basedir() caps dir->xattr_isize to fakeinode.xattr_isize (lib/rebuild.c:786-787), and erofs_prepare_xattr_ibody(inode, true) (lib/inode.c:1615, lib/xattr.c:827-830) returns -ENOSPC when the duplicate entry exceeds the base root's xattr ibody size.",
+        "consequence": "Subdirectories in an overlayfs upperdir that replace a base whiteout or merge over a base opaque directory receive two identical trusted.overlay.opaque=\"y\" entries back-to-back in their on-disk xattr ibody (xattr_isize grows from 32 to 52 bytes; listxattr reports duplicates). On the root directory '/', the duplicate xattr exceeds fakeinode.xattr_isize (52 > 32 bytes) and aborts the incremental build with -ENOSPC.",
+        "repro": {
+          "command": "python3 /tmp/repro/repro_ab.py (runs mkfs.erofs --incremental=data --ovlfs-strip=0 against local upperdir with trusted.overlay.opaque=\"y\" injected via LD_PRELOAD=/tmp/repro/fake_xattr.so on base images with whiteout /dir, opaque /opqdir, and opaque /)",
+          "base_result": "TEST 1: rc=0; /dir and /opqdir each have xattr_isize=32 with 1 'overlay.opaque' entry. TEST 2A (opaque root): rc=0.",
+          "patched_result": "TEST 1: rc=0; /dir and /opqdir each have xattr_isize=52 with 2 duplicate 'overlay.opaque' entries on disk. TEST 2A (opaque root): rc=1 ('Could not format the device : [Error 28] No space left on device').",
+          "files": [
+            {
+              "name": "repro_ab.py",
+              "content": "import os, subprocess, tarfile, io, shutil, struct, sys\n\nBASE_MKFS = \"/tmp/repro/build-base-nomt/mkfs/mkfs.erofs\"\nBASE_DUMP = \"/tmp/repro/build-base-nomt/dump/dump.erofs\"\nPATCH_MKFS = \"/tmp/repro/build-nomt/mkfs/mkfs.erofs\"\nPATCH_DUMP = \"/tmp/repro/build-nomt/dump/dump.erofs\"\nFAKE_SO = \"/tmp/repro/fake_xattr.so\"\n\nwork = \"/tmp/repro/ab_work\"\nshutil.rmtree(work, ignore_errors=True)\nos.makedirs(work)\n\ndef make_tar(path, entries):\n    with tarfile.open(path, \"w\") as tf:\n        for e in entries:\n            ti = tarfile.TarInfo(e[\"name\"])\n            ti.type = e.get(\"type\", tarfile.REGTYPE)\n            data = e.get(\"data\", b\"\")\n            ti.size = len(data)\n            if \"pax\" in e:\n                ti.pax_headers = e[\"pax\"]\n            tf.addfile(ti, io.BytesIO(data) if data else None)\n\ndef inspect_xattrs(img_path, dump_bin, path):\n    r = subprocess.run([dump_bin, f\"--path={path}\", img_path], capture_output=True, text=True)\n    nid = isize = xsize = None\n    for line in r.stdout.splitlines():\n        if line.startswith(\"NID:\"):\n            nid = int(line.split()[1])\n        if line.startswith(\"Inode size:\"):\n            parts = line.split()\n            isize = int(parts[2])\n            xsize = int(parts[5])\n    data = open(img_path, \"rb\").read()\n    meta_blkaddr = struct.unpack_from(\"<I\", data, 1024 + 40)[0]\n    xoff = meta_blkaddr * 4096 + nid * 32 + isize\n    xbody = data[xoff:xoff + xsize]\n    count = xbody.count(b\"overlay.opaque\")\n    return nid, xsize, count, xbody\n\n# --- TEST 1: Localdir incremental build with whiteout \"dir\" and opaque \"opqdir\" ---\nt_base = f\"{work}/base.tar\"\nmake_tar(t_base, [\n    {\"name\": \".wh.dir\", \"data\": b\"\"},\n    {\"name\": \"opqdir\", \"type\": tarfile.DIRTYPE},\n    {\"name\": \"opqdir/.wh..wh..opq\", \"data\": b\"\"},\n    {\"name\": \"opqdir/old\", \"data\": b\"old\"},\n])\nupper = f\"{work}/upper\"\nos.makedirs(f\"{upper}/dir\")\nos.makedirs(f\"{upper}/opqdir\")\nopen(f\"{upper}/dir/new\", \"wb\").write(b\"new\")\nopen(f\"{upper}/opqdir/new\", \"wb\").write(b\"new\")\n\nenv = os.environ.copy()\nenv[\"LD_PRELOAD\"] = FAKE_SO\n\nprint(\"=== TEST 1: Localdir incremental (--incremental=data --ovlfs-strip=0) ===\")\nfor label, mkfs, dump in [(\"BASE\", BASE_MKFS, BASE_DUMP), (\"PATCHED\", PATCH_MKFS, PATCH_DUMP)]:\n    img = f\"{work}/t1_{label}.erofs\"\n    subprocess.run([mkfs, \"--aufs\", \"--ovlfs-strip=0\", \"--tar=f\", img, t_base], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    r = subprocess.run([mkfs, \"--incremental=data\", \"--ovlfs-strip=0\", img, upper], env=env, capture_output=True, text=True)\n    print(f\"[{label}] rc={r.returncode}\")\n    for p in [\"/dir\", \"/opqdir\"]:\n        nid, xsize, cnt, xbody = inspect_xattrs(img, dump, p)\n        print(f\"  {p}: nid={nid}, xattr_isize={xsize}, 'overlay.opaque' occurrences={cnt}\")\n\n# --- TEST 2: Base root with shared trusted.overlay.opaque (localdir -x 0), then incremental tar ---\n# Build a localdir base with root having trusted.overlay.opaque via LD_PRELOAD + -x 0\ncat_c = \"\"\"\n#define _GNU_SOURCE\n#include <string.h>\n#include <sys/types.h>\n#include <errno.h>\n\nstatic int is_root_dir(const char *path) {\n    size_t len = strlen(path);\n    return (len >= 9 && !strcmp(path + len - 9, \"/base_dir\")) ||\n           (len >= 10 && !strcmp(path + len - 10, \"/upper_dir\"));\n}\nssize_t llistxattr(const char *path, char *list, size_t size) {\n    static const char attr[] = \"trusted.overlay.opaque\";\n    if (!is_root_dir(path)) return 0;\n    if (size == 0) return sizeof(attr);\n    if (size < sizeof(attr)) { errno = ERANGE; return -1; }\n    memcpy(list, attr, sizeof(attr));\n    return sizeof(attr);\n}\nssize_t lgetxattr(const char *path, const char *name, void *value, size_t size) {\n    if (!is_root_dir(path) || strcmp(name, \"trusted.overlay.opaque\") != 0) { errno = ENODATA; return -1; }\n    if (size == 0) return 1;\n    if (size < 1) { errno = ERANGE; return -1; }\n    ((char *)value)[0] = 'y';\n    return 1;\n}\n\"\"\"\nopen(f\"{work}/fake_root.c\", \"w\").write(cat_c)\nsubprocess.run([\"gcc\", \"-shared\", \"-fPIC\", \"-O2\", f\"{work}/fake_root.c\", \"-o\", f\"{work}/fake_root.so\"], check=True)\n\nbase_dir = f\"{work}/base_dir\"\nos.makedirs(base_dir)\nopen(f\"{base_dir}/a\", \"wb\").write(b\"a\")\n\nupper_dir = f\"{work}/upper_dir\"\nos.makedirs(upper_dir)\nopen(f\"{upper_dir}/b\", \"wb\").write(b\"b\")\n\nt_upper_clean = f\"{work}/upper_clean.tar\"\nmake_tar(t_upper_clean, [{\"name\": \"b\", \"data\": b\"b\"}])\n\nenv2 = os.environ.copy()\nenv2[\"LD_PRELOAD\"] = f\"{work}/fake_root.so\"\n\nprint(\"\\n=== TEST 2A: Base root has inline opaque (32B) + upper localdir root ALSO has opaque ===\")\nfor label, mkfs, dump in [(\"BASE\", BASE_MKFS, BASE_DUMP), (\"PATCHED\", PATCH_MKFS, PATCH_DUMP)]:\n    img = f\"{work}/t2a_{label}.erofs\"\n    subprocess.run([mkfs, \"--ovlfs-strip=0\", img, base_dir], env=env2, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    r = subprocess.run([mkfs, \"--incremental=data\", \"--ovlfs-strip=0\", img, upper_dir], env=env2, capture_output=True, text=True)\n    print(f\"[{label}] rc={r.returncode} stderr={r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ''}\")\n\nprint(\"\\n=== TEST 2B: Base root has SHARED opaque (-x 0 -> 16B) + upper clean tar ===\")\nfor label, mkfs, dump in [(\"BASE\", BASE_MKFS, BASE_DUMP), (\"PATCHED\", PATCH_MKFS, PATCH_DUMP)]:\n    img = f\"{work}/t2b_{label}.erofs\"\n    subprocess.run([mkfs, \"-x\", \"0\", \"--ovlfs-strip=0\", img, base_dir], env=env2, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    r = subprocess.run([mkfs, \"--incremental=data\", \"--ovlfs-strip=0\", \"--tar=f\", img, t_upper_clean], capture_output=True, text=True)\n    print(f\"[{label}] rc={r.returncode} stderr={r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ''}\")"
+            },
+            {
+              "name": "fake_xattr.c",
+              "content": "#define _GNU_SOURCE\n#include <string.h>\n#include <sys/types.h>\n#include <errno.h>\n\nstatic int is_target(const char *path) {\n    size_t len = strlen(path);\n    return (len >= 4 && !strcmp(path + len - 4, \"/dir\")) ||\n           (len >= 7 && !strcmp(path + len - 7, \"/opqdir\"));\n}\n\nssize_t llistxattr(const char *path, char *list, size_t size) {\n    static const char attr[] = \"trusted.overlay.opaque\";\n    if (!is_target(path))\n        return 0;\n    if (size == 0)\n        return sizeof(attr);\n    if (size < sizeof(attr)) {\n        errno = ERANGE;\n        return -1;\n    }\n    memcpy(list, attr, sizeof(attr));\n    return sizeof(attr);\n}\n\nssize_t lgetxattr(const char *path, const char *name, void *value, size_t size) {\n    if (!is_target(path) || strcmp(name, \"trusted.overlay.opaque\") != 0) {\n        errno = ENODATA;\n        return -1;\n    }\n    if (size == 0)\n        return 1;\n    if (size < 1) {\n        errno = ERANGE;\n        return -1;\n    }\n    ((char *)value)[0] = 'y';\n    return 1;\n}"
+            }
+          ]
+        },
+        "proposed_by": "Gemini-4-Neon",
+        "audited_by": "DeepSeek-V4.1-Flash"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "Gemini-4-Neon",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": true,
+    "fallback_reason": "Round 1A independent peer proposal timed out (exit code 124 after 69 tool calls); proceeded to Round 1C peer audit of A1, which completed cleanly with ACCEPT and no additional findings.",
+    "duration_sec": 1445
+  },
+  "usage": {
+    "primary": {
+      "display_name": "Gemini-4-Neon",
+      "requests": 49,
+      "input_tokens": 3187151,
+      "output_tokens": 61293,
+      "cache_read_tokens": 4239754,
+      "cache_creation_tokens": 0,
+      "total_tokens": 3248444,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 57,
+      "input_tokens": 90517,
+      "output_tokens": 62377,
+      "cache_read_tokens": 3802752,
+      "cache_creation_tokens": 0,
+      "total_tokens": 152894,
+      "blocked_requests": 0,
+      "errors": 1
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": [
+    "a7cb9e32de42"
+  ]
+}

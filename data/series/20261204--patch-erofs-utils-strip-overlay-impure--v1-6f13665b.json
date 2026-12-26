@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-06T10:06:11Z",
+  "series": {
+    "id": "20261204--patch-erofs-utils-strip-overlay-impure--v1-6f13665b",
+    "subject": "[PATCH] erofs-utils: strip overlay impure xattrs with --ovlfs-strip",
+    "normalized_subject": "erofs-utils: strip overlay impure xattrs with --ovlfs-strip",
+    "version": 1,
+    "author": "Wenyuan Xu <sereno.xu@deepseek.com>",
+    "date_utc": "2026-12-04T08:50:16Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261204085016.1323477-1-sereno.xu@deepseek.com/T/#u",
+    "message_id": "20261204085016.1323477-1-sereno.xu@deepseek.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental",
+    "base_commit": "aa42697d3297",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "The patch extends the ovl-xattr helper set with EROFS_OVL_XATTR_IMPURE so that --ovlfs-strip also removes trusted.overlay.impure alongside opaque/origin; git am applied cleanly and both full-feature builds (mt-asan, nomt) pass. On the patched tree, impure is confirmed stripped with --ovlfs-strip and preserved without it across the tar, directory-import, and incremental-rebuild paths, with no regressions. One Low finding was mutually accepted: erofs_set_ovl_xattr() still maps every non-OPAQUE enum value onto inode->origin, so the newly added IMPURE value silently corrupts the origin flag and suppresses a later trusted.overlay.origin write for any future caller (demonstrated by a library-level POC); no in-tree caller passes IMPURE today, so shipped binaries are unaffected.",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "NEW_FEATURE_BUG",
+        "patch_index": 1,
+        "location": "lib/xattr.c:637",
+        "title": "erofs_set_ovl_xattr() aliases the new EROFS_OVL_XATTR_IMPURE value to inode->origin",
+        "claim": "This patch adds EROFS_OVL_XATTR_IMPURE to enum erofs_ovl_xattr (include/erofs/xattr.h:29) and refactors erofs_clear_ovl_xattr() from a two-way ternary to an if/else chain that correctly leaves no flag for IMPURE, but it does not make the analogous change in erofs_set_ovl_xattr(). That setter still selects its flag with `bool *flag = type == EROFS_OVL_XATTR_OPAQUE ? &inode->opaque : &inode->origin;`, so every non-OPAQUE value -- including the newly added IMPURE -- aliases to inode->origin.",
+        "evidence": "lib/xattr.c:634-643: the ternary at line 637-638 classifies IMPURE (type==2) as origin; the `if (*flag) return 0;` idempotence guard at line 639 then makes the corruption consequential. Direct library POC against /tmp/repro/build-asan/lib/.libs/liberofs.a (/tmp/repro/poc_set_ovl_impure.c): calling erofs_set_ovl_xattr(inode, EROFS_OVL_XATTR_IMPURE, \"y\", 1) returns 0 and sets inode->origin=1 (opaque=0), recording only trusted.overlay.impure on i_xattrs; a subsequent erofs_set_ovl_xattr(inode, EROFS_OVL_XATTR_ORIGIN, NULL, 0) then returns 0 early via the *flag guard and trusted.overlay.origin is never added to the xattr list. All current in-tree callers pass only OPAQUE or ORIGIN (lib/tar.c:1097, lib/rebuild.c:547/559/752/799, lib/inode.c:2161), so no shipped binary reaches the defect; erofs/xattr.h is not an installed public header.",
+        "consequence": "Latent API/robustness trap with no reachable trigger in this tree: any future or out-of-tree caller of the exported erofs_set_ovl_xattr() that passes the newly added EROFS_OVL_XATTR_IMPURE value gets inode->origin wrongly set to true, which (a) suppresses a later genuine ORIGIN set (e.g. the whiteout path in lib/inode.c:2160-2161) so trusted.overlay.origin is silently missing from the image, and (b) leaves the set/clear pair asymmetric since erofs_clear_ovl_xattr(IMPURE) correctly touches no flag. Not reachable via mkfs.erofs/fsck.erofs as shipped, hence Low severity.",
+        "repro": {
+          "command": "gcc -fsanitize=address,undefined -g -o /tmp/repro/poc_set_ovl_impure /tmp/repro/poc_set_ovl_impure.c -I/tmp/repro/build-asan -I/work/repo/include -I/work/repo/lib /tmp/repro/build-asan/lib/.libs/liberofs.a -lz -llz4 -llzma -lzstd -ldeflate -lselinux -luuid -lpthread -lxxhash -lcrypto && ASAN_OPTIONS=detect_leaks=0 /tmp/repro/poc_set_ovl_impure",
+          "base_result": "Not reproducible on Base: EROFS_OVL_XATTR_IMPURE does not exist at base commit aa42697d3297, so the POC cannot compile; the misbehavior is introduced by this patch's new enum value.",
+          "patched_result": "set(IMPURE) -> ret=0  inode->origin=1 inode->opaque=0; set(ORIGIN) -> ret=0  inode->origin=1; xattrs recorded: only 'trusted.overlay.impure' (trusted.overlay.origin missing). Exit 99 (origin flag corrupted).",
+          "files": [
+            {
+              "name": "poc_set_ovl_impure.c",
+              "content": "/* POC: erofs_set_ovl_xattr() mishandles the new EROFS_OVL_XATTR_IMPURE value.\n * An out-of-tree/library caller passing IMPURE (a valid public enum value added\n * by this patch) gets inode->origin flipped, and a subsequent ORIGIN set is\n * then silently skipped by the *flag guard, so trusted.overlay.origin is never\n * written. */\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"erofs/internal.h\"\n#include \"erofs/xattr.h\"\n\nint erofs_xattr_init(struct erofs_sb_info *sbi); /* lib/xattr.c:166 */\n\n/* local mirrors of lib/xattr.c internal structs (layout-identical) */\nstruct erofs_xattritem {\n\tstruct list_head node;\n\tstruct erofs_xattritem *next_shared_xattr;\n\tconst char *kvbuf;\n\tunsigned int hash[2], len[2], count;\n\tint shared_xattr_id;\n\tunsigned int prefix, base_index, prefix_len;\n};\nstruct erofs_inode_xattr_node {\n\tstruct list_head list;\n\tstruct erofs_xattritem *item;\n};\n\nint main(void)\n{\n\tstruct erofs_sb_info *sbi = calloc(1, sizeof(*sbi));\n\tstruct erofs_inode *inode = calloc(1, sizeof(*inode));\n\tstruct erofs_inode_xattr_node *node;\n\tint ret;\n\n\terofs_xattr_init(sbi);\n\tinit_list_head(&inode->i_xattrs);\n\tinode->sbi = sbi;\n\n\tret = erofs_set_ovl_xattr(inode, EROFS_OVL_XATTR_IMPURE, \"y\", 1);\n\tprintf(\"set(IMPURE)  -> ret=%d  inode->origin=%d inode->opaque=%d\\n\",\n\t       ret, inode->origin, inode->opaque);\n\n\tret = erofs_set_ovl_xattr(inode, EROFS_OVL_XATTR_ORIGIN, NULL, 0);\n\tprintf(\"set(ORIGIN)  -> ret=%d  inode->origin=%d\\n\",\n\t       ret, inode->origin);\n\n\tprintf(\"xattrs actually recorded on the inode:\\n\");\n\tlist_for_each_entry(node, &inode->i_xattrs, list)\n\t\tprintf(\"  - %s\\n\", node->item->kvbuf);\n\n\treturn inode->origin == 1 ? 99 : 0;\n}\n"
+            }
+          ]
+        },
+        "proposed_by": "Both",
+        "audited_by": "GLM-5.3"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "GLM-5.3",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1090
+  },
+  "usage": {
+    "primary": {
+      "display_name": "GLM-5.3",
+      "requests": 78,
+      "input_tokens": 90036,
+      "output_tokens": 44473,
+      "cache_read_tokens": 3917568,
+      "cache_creation_tokens": 0,
+      "total_tokens": 134509,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 41,
+      "input_tokens": 55983,
+      "output_tokens": 49023,
+      "cache_read_tokens": 2328960,
+      "cache_creation_tokens": 0,
+      "total_tokens": 105006,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": [
+    "5ce63f4572c8"
+  ]
+}
