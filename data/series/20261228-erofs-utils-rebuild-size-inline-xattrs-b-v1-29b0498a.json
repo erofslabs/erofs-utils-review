@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-28T10:52:33Z",
+  "series": {
+    "id": "20261228-erofs-utils-rebuild-size-inline-xattrs-b-v1-29b0498a",
+    "subject": "[PATCH] erofs-utils: rebuild: size inline xattrs before compressed indexes",
+    "normalized_subject": "erofs-utils: rebuild: size inline xattrs before compressed indexes",
+    "version": 1,
+    "author": "Wenyuan Xu <sereno.xu@deepseek.com>",
+    "date_utc": "2026-12-28T05:32:59Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261228053259.1109815-1-sereno.xu@deepseek.com/T/#u",
+    "message_id": "20261228053259.1109815-1-sereno.xu@deepseek.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental",
+    "base_commit": "61dd6e414a89",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "The patch sizes the destination xattr ibody before the compressed index layout is chosen in blob-index rebuilds; it applies cleanly and both precheck builds pass. It fixes the targeted non-manifest case (base aborts on `metasz != inode->extent_isize` at lib/compress.c:1599, patched output is byte-identical to the source files), but in manifest-mode rebuilds the early call runs before erofs_build_shared_xattrs(), leaving an inflated zero-padded ibody on compressed inodes and corrupting files when that size exceeds the 16-bit icount capacity (F1, confirmed against base). F2 is a pre-existing, non-rebuild-specific icount capacity gap that the patch does not fix; both findings were reproduced with A/B runs on base and patched ASan builds and mutually audited with the peer reviewer.",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/compress.c:2628",
+        "title": "Manifest-mode rebuilds pin compressed inodes to the all-inline xattr size because erofs_build_shared_xattrs() runs later",
+        "claim": "In a manifest-based blob-index rebuild, erofs_mkfs_rebuild_load_trees() (mkfs/main.c:2098 -> lib/rebuild.c:479 -> lib/compress.c:2628) runs the new early erofs_prepare_xattr_ibody(inode, false) call before erofs_build_shared_xattrs() (mkfs/main.c:2155) assigns destination shared_xattr_ids. At the early call every xattr item still has shared_xattr_id == -1, so the compressed index layout is computed against the all-inline xattr ibody size. The write-time erofs_prepare_xattr_ibody() in erofs_mkfs_handle_nondirectory() (lib/inode.c:1608) pads up to that value (lib/xattr.c:834-839) instead of shrinking, so each compressed inode whose xattrs end up shared in the destination keeps an ibody of the full inline size plus zero padding.",
+        "evidence": "Ordering: mkfs/main.c:2098 precedes mkfs/main.c:2150-2155; shared_xattr_id is only set in erofs_write_shared_xattrs() (lib/xattr.c:1102). A/B with identical inputs (base 61dd6e414a89 vs patched, same ASan configure flags): (1) three lz4 files with user.foo = 40 bytes, source xattr_isize 16 (h_shared_count=1): base manifest rebuild -> on-disk xattr_isize 16, no padding; patched -> 60 = 12-byte header + 4-byte shared id + 44 zero bytes (file content identical in both). (2) four files with five shared 60,000-byte xattrs, source xattr_isize 32 (h_shared_count=5): base manifest rebuild -> on-disk xattr_isize 32 and dump.erofs --cat identical to the source file; patched -> in-memory size 300052 truncated by the 16-bit icount to on-disk 37908 and dump.erofs --cat returns 50,000 bytes of garbage.",
+        "consequence": "Metadata bloat in every manifest rebuild whose xattrs stay shared in the destination: per compressed inode the ibody grows by the all-inline xattr body size minus the shared-id body (44 bytes in the small case; scales with xattr size up to the icount limit). Inodes without xattrs and non-compressed inodes are unaffected. When the all-inline size exceeds the on-disk icount capacity (262,148 bytes; first failing size 262,152), the on-disk xattr_isize truncates while the map header and indexes were laid out at the full size, so the compressed file is silently corrupt; base kept a 32-byte shared ibody and stayed correct in that case.",
+        "repro": {
+          "command": "sh f1_manifest_rebuild.sh && MODE=manifest sh large_xattr_rebuild.sh   # env BIN=<build dir with mkfs/mkfs.erofs and dump/dump.erofs>, default /tmp/repro/build-asan (patched); needs python3 and user-xattr support",
+          "base_result": "f1_manifest_rebuild.sh: out.img /f1: on-disk xattr_isize=16 h_shared_count=1 bytes_after_shared_ids=0; file content identical. MODE=manifest large_xattr_rebuild.sh: out.img /a.bin: on-disk xattr_isize=32 h_shared_count=5; dump --cat: rc=0 bytes=50000, file content identical.",
+          "patched_result": "f1_manifest_rebuild.sh: out.img /f1: on-disk xattr_isize=60 h_shared_count=1 bytes_after_shared_ids=44 all_zero_padding=True; file content identical. MODE=manifest large_xattr_rebuild.sh: out.img /a.bin: on-disk xattr_isize=37908 h_shared_count=5 bytes_after_shared_ids=37876 (in-memory 300052 truncated by the 16-bit icount); dump --cat: rc=0 bytes=50000, CONTENT DIFFERS (garbage).",
+          "files": [
+            {
+              "name": "f1_manifest_rebuild.sh",
+              "content": "#!/bin/sh\n# F1: manifest-mode blob-index rebuild of a source image whose xattrs are shared.\n# Usage: sh f1_manifest_rebuild.sh [WORKDIR]\n#   env BIN = build directory containing mkfs/mkfs.erofs and dump/dump.erofs (default: patched build)\n# Needs python3 and a filesystem that accepts user xattrs.\nBIN=${BIN:-/tmp/repro/build-asan}\nW=${1:-$(mktemp -d)}\nmkdir -p \"$W/src\" \"$W/data\"\npython3 - \"$W\" <<'PY'\nimport os, random, sys\nw = sys.argv[1]\nrandom.seed(1)\nwords = [b'alpha', b'beta', b'gamma', b'delta', b'epsilon', b'zeta']\nfor i in range(1, 4):\n    p = f'{w}/src/f{i}'\n    open(p, 'wb').write(b' '.join(random.choice(words) for _ in range(12000)))\n    os.setxattr(p, 'user.foo', b'v' * 40)\nopen(f'{w}/data/new.txt', 'wb').write(b'new file\\n')\nopen(f'{w}/manifest.txt', 'w').write('/new.txt new.txt\\n')\nPY\n# source image: user.foo is stored as a shared xattr id (3 inodes > tolerance 2)\n\"$BIN/mkfs/mkfs.erofs\" -d0 -zlz4 -T0 --all-time \"$W/src.img\" \"$W/src\" || exit 1\n# manifest-based blob-index rebuild\n\"$BIN/mkfs/mkfs.erofs\" -d0 --manifest=\"$W/manifest.txt\" -zlz4 -T0 --all-time \\\n\t\"$W/out.img\" \"$W/src.img\" \"$W/data\" || exit 1\npython3 \"$(dirname \"$0\")/xattr_dump.py\" \"$W/src.img\" /f1 \"$BIN/dump/dump.erofs\"\npython3 \"$(dirname \"$0\")/xattr_dump.py\" \"$W/out.img\" /f1 \"$BIN/dump/dump.erofs\"\nrc=0\n\"$BIN/dump/dump.erofs\" --device=\"$W/src.img\" --cat --path=/f1 \"$W/out.img\" \\\n\t> \"$W/f1.out\" 2> \"$W/f1.err\" || rc=$?\necho \"dump --cat: rc=$rc bytes=$(stat -c %s \"$W/f1.out\")\"\ncmp \"$W/src/f1\" \"$W/f1.out\" && echo \"file content identical\" || echo \"CONTENT DIFFERS\"\nhead -c 200 \"$W/f1.err\"\n"
+            },
+            {
+              "name": "large_xattr_rebuild.sh",
+              "content": "#!/bin/sh\n# Large shared xattrs (5 x 60,000 bytes per file): plain or manifest blob-index rebuild.\n# Usage: MODE=plain|manifest sh large_xattr_rebuild.sh [WORKDIR]\n#   env BIN = build directory containing mkfs/mkfs.erofs and dump/dump.erofs (default: patched build)\nBIN=${BIN:-/tmp/repro/build-asan}\nMODE=${MODE:-plain}\nW=${1:-$(mktemp -d)}\nmkdir -p \"$W/big\" \"$W/data\"\npython3 - \"$W\" <<'PY'\nimport os, sys\nw = sys.argv[1]\nval = b'V' * 60000\nfor n in ('a.bin', 'b.bin', 'c.bin', 'd.bin'):\n    p = f'{w}/big/{n}'\n    open(p, 'wb').write((n.encode() * 20000)[:50000])\n    for i in range(5):\n        os.setxattr(p, f'user.big{i}', val)\nopen(f'{w}/data/new.txt', 'wb').write(b'newfile\\n')\nopen(f'{w}/manifest.txt', 'w').write('/new.txt new.txt\\n')\nPY\n\"$BIN/mkfs/mkfs.erofs\" -d0 -zlz4 -x2 --xattr-prefix=user. \"$W/src.img\" \"$W/big\" || exit 1\nif [ \"$MODE\" = manifest ]; then\n\t\"$BIN/mkfs/mkfs.erofs\" -d0 --manifest=\"$W/manifest.txt\" -zlz4 -x2 \\\n\t\t--xattr-prefix=user. \"$W/out.img\" \"$W/src.img\" \"$W/data\" || exit 1\nelse\n\t\"$BIN/mkfs/mkfs.erofs\" -d0 -zlz4 -x2 --xattr-prefix=user. \\\n\t\t\"$W/out.img\" \"$W/src.img\" || exit 1\nfi\npython3 \"$(dirname \"$0\")/xattr_dump.py\" \"$W/src.img\" /a.bin \"$BIN/dump/dump.erofs\"\npython3 \"$(dirname \"$0\")/xattr_dump.py\" \"$W/out.img\" /a.bin \"$BIN/dump/dump.erofs\"\nrc=0\n\"$BIN/dump/dump.erofs\" --device=\"$W/src.img\" --cat --path=/a.bin \"$W/out.img\" \\\n\t> \"$W/a.out\" 2> \"$W/a.err\" || rc=$?\necho \"dump --cat: rc=$rc bytes=$(stat -c %s \"$W/a.out\")\"\ncmp \"$W/big/a.bin\" \"$W/a.out\" && echo \"file content identical\" || echo \"CONTENT DIFFERS\"\nhead -c 200 \"$W/a.err\"\n"
+            },
+            {
+              "name": "xattr_dump.py",
+              "content": "#!/usr/bin/env python3\n\"\"\"Print the on-disk xattr ibody of an EROFS inode: size, shared count, padding.\"\"\"\nimport re, struct, subprocess, sys\nimg, path = sys.argv[1], sys.argv[2]\ndump = sys.argv[3] if len(sys.argv) > 3 else '/tmp/repro/build-asan/dump/dump.erofs'\nout = subprocess.run([dump, '--path=' + path, img], capture_output=True, text=True).stdout\ndef field(name):\n    m = re.search(r'%s:\\s*(\\d+)' % re.escape(name), out)\n    return int(m.group(1))\nnid, isz, xsz = field('NID'), field('Inode size'), field('Xattr size')\nwith open(img, 'rb') as f:\n    f.seek(nid * 32 + isz)\n    b = f.read(xsz)\nres, sc, r2, nf = struct.unpack('<IB3sI', b[:12])\nbody = b[12 + 4 * sc:]\nprint(f\"{img} {path}: nid={nid} inode_isize={isz} on-disk xattr_isize={xsz} \"\n      f\"h_shared_count={sc} shared_id_bytes={4*sc} bytes_after_shared_ids={len(body)} \"\n      f\"all_zero_padding={not any(body)}\")\n"
+            }
+          ]
+        },
+        "proposed_by": "DeepSeek-V4.1-Flash",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F2",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "PRE_EXISTING",
+        "patch_index": 1,
+        "location": "lib/xattr.c:845",
+        "title": "Unbounded xattr ibody size: rebuilds with xattr ibodies above the 16-bit icount capacity still mismatch layout and on-disk size",
+        "claim": "erofs_prepare_xattr_ibody() assigns inode->xattr_isize (lib/xattr.c:845) without bounding it to what the 16-bit i_xattr_icount can encode (12 + 4*(65535-1) = 262,148 bytes), and erofs_iflush() stores EROFS_INODE_XATTR_ICOUNT() in a u16 (lib/inode.c:797). The new early call feeds this unchecked size into z_erofs_prepare_layout(), so for larger ibodies the map header and indexes are positioned at the full size while the on-disk inode records a truncated one.",
+        "evidence": "Plain (non-manifest) rebuild of a source image with five shared 60,000-byte xattrs per file (source xattr_isize 32, all-inline size 300052): base and patched both produce on-disk xattr_isize 37908 (icount 75011 truncated to 9475) and dump.erofs --cat fails with 'read file failed @ nid 128'. A normal non-rebuild build of the same directory with -x1000 (all xattrs inline) gives the same 37908 and the same read failure. The base plain rebuild laid the indexes out against the source's 32-byte ibody and the patched one against 300052; both mismatch the truncated on-disk size.",
+        "consequence": "Unreadable compressed files when a single inode's xattr ibody reaches 262,152 bytes or more. Identical before and after the patch in plain rebuilds and in normal builds, so the patch's fix does not hold in that range; in manifest mode the patch newly exposes the same truncation, which is counted under F1.",
+        "repro": {
+          "command": "MODE=plain sh large_xattr_rebuild.sh   # env BIN=<build dir with mkfs/mkfs.erofs and dump/dump.erofs>, default /tmp/repro/build-asan (patched); needs python3 and user-xattr support",
+          "base_result": "out.img /a.bin: on-disk xattr_isize=37908 h_shared_count=0; dump --cat: rc=0 bytes=0, CONTENT DIFFERS, '<E> erofs: erofsdump_show_file_content() Line[772] read file failed @ nid 128'.",
+          "patched_result": "out.img /a.bin: on-disk xattr_isize=37908 h_shared_count=0; dump --cat: rc=0 bytes=0, CONTENT DIFFERS, '<E> erofs: erofsdump_show_file_content() Line[772] read file failed @ nid 128'.",
+          "files": [
+            {
+              "name": "large_xattr_rebuild.sh",
+              "content": "#!/bin/sh\n# Large shared xattrs (5 x 60,000 bytes per file): plain or manifest blob-index rebuild.\n# Usage: MODE=plain|manifest sh large_xattr_rebuild.sh [WORKDIR]\n#   env BIN = build directory containing mkfs/mkfs.erofs and dump/dump.erofs (default: patched build)\nBIN=${BIN:-/tmp/repro/build-asan}\nMODE=${MODE:-plain}\nW=${1:-$(mktemp -d)}\nmkdir -p \"$W/big\" \"$W/data\"\npython3 - \"$W\" <<'PY'\nimport os, sys\nw = sys.argv[1]\nval = b'V' * 60000\nfor n in ('a.bin', 'b.bin', 'c.bin', 'd.bin'):\n    p = f'{w}/big/{n}'\n    open(p, 'wb').write((n.encode() * 20000)[:50000])\n    for i in range(5):\n        os.setxattr(p, f'user.big{i}', val)\nopen(f'{w}/data/new.txt', 'wb').write(b'newfile\\n')\nopen(f'{w}/manifest.txt', 'w').write('/new.txt new.txt\\n')\nPY\n\"$BIN/mkfs/mkfs.erofs\" -d0 -zlz4 -x2 --xattr-prefix=user. \"$W/src.img\" \"$W/big\" || exit 1\nif [ \"$MODE\" = manifest ]; then\n\t\"$BIN/mkfs/mkfs.erofs\" -d0 --manifest=\"$W/manifest.txt\" -zlz4 -x2 \\\n\t\t--xattr-prefix=user. \"$W/out.img\" \"$W/src.img\" \"$W/data\" || exit 1\nelse\n\t\"$BIN/mkfs/mkfs.erofs\" -d0 -zlz4 -x2 --xattr-prefix=user. \\\n\t\t\"$W/out.img\" \"$W/src.img\" || exit 1\nfi\npython3 \"$(dirname \"$0\")/xattr_dump.py\" \"$W/src.img\" /a.bin \"$BIN/dump/dump.erofs\"\npython3 \"$(dirname \"$0\")/xattr_dump.py\" \"$W/out.img\" /a.bin \"$BIN/dump/dump.erofs\"\nrc=0\n\"$BIN/dump/dump.erofs\" --device=\"$W/src.img\" --cat --path=/a.bin \"$W/out.img\" \\\n\t> \"$W/a.out\" 2> \"$W/a.err\" || rc=$?\necho \"dump --cat: rc=$rc bytes=$(stat -c %s \"$W/a.out\")\"\ncmp \"$W/big/a.bin\" \"$W/a.out\" && echo \"file content identical\" || echo \"CONTENT DIFFERS\"\nhead -c 200 \"$W/a.err\"\n"
+            },
+            {
+              "name": "xattr_dump.py",
+              "content": "#!/usr/bin/env python3\n\"\"\"Print the on-disk xattr ibody of an EROFS inode: size, shared count, padding.\"\"\"\nimport re, struct, subprocess, sys\nimg, path = sys.argv[1], sys.argv[2]\ndump = sys.argv[3] if len(sys.argv) > 3 else '/tmp/repro/build-asan/dump/dump.erofs'\nout = subprocess.run([dump, '--path=' + path, img], capture_output=True, text=True).stdout\ndef field(name):\n    m = re.search(r'%s:\\s*(\\d+)' % re.escape(name), out)\n    return int(m.group(1))\nnid, isz, xsz = field('NID'), field('Inode size'), field('Xattr size')\nwith open(img, 'rb') as f:\n    f.seek(nid * 32 + isz)\n    b = f.read(xsz)\nres, sc, r2, nf = struct.unpack('<IB3sI', b[:12])\nbody = b[12 + 4 * sc:]\nprint(f\"{img} {path}: nid={nid} inode_isize={isz} on-disk xattr_isize={xsz} \"\n      f\"h_shared_count={sc} shared_id_bytes={4*sc} bytes_after_shared_ids={len(body)} \"\n      f\"all_zero_padding={not any(body)}\")\n"
+            }
+          ]
+        },
+        "proposed_by": "DeepSeek-V4.1-Flash",
+        "audited_by": "Both"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 2,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 2017
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 85,
+      "input_tokens": 192708,
+      "output_tokens": 78784,
+      "cache_read_tokens": 7711872,
+      "cache_creation_tokens": 0,
+      "total_tokens": 271492,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 61,
+      "input_tokens": 146626,
+      "output_tokens": 113172,
+      "cache_read_tokens": 5479168,
+      "cache_creation_tokens": 0,
+      "total_tokens": 259798,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": []
+}

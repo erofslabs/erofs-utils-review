@@ -1,0 +1,130 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-06T10:48:34Z",
+  "series": {
+    "id": "20261204--patch-erofs-utils-support-flat-inline-l-v1-9c45c771",
+    "subject": "[PATCH] erofs-utils: support flat inline layout in blob-index rebuild",
+    "normalized_subject": "erofs-utils: support flat inline layout in blob-index rebuild",
+    "version": 1,
+    "author": "Wenyuan Xu <sereno.xu@deepseek.com>",
+    "date_utc": "2026-12-04T03:57:54Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261204035754.1268528-1-sereno.xu@deepseek.com/T/#u",
+    "message_id": "20261204035754.1268528-1-sereno.xu@deepseek.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental",
+    "base_commit": "aa42697d3297",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "The patch teaches blob-index rebuild (mkfs.erofs <out> <base.img>) to handle FLAT_INLINE files instead of failing with -EOPNOTSUPP: small fully-inline files keep their inline layout, and larger ones become chunk-based with the inline tail stored as a local chunk. Both precheck builds pass and end-to-end rebuilds of valid images are byte-identical, but two defects on malformed (yet fsck-clean) source images were mutually confirmed: a NULL-pointer crash in erofs_get_chunk() when the inline tail is the first chunk (i_size == blksz), and silent emission of a dangling chunk reference for a FLAT_INLINE inode with a garbage i_blkaddr. Both were verified with reproducing crafted images against the patched and base trees.",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/rebuild.c:319",
+        "title": "NULL chunkmgr dereference in erofs_get_chunk() when the inline tail is the first chunk",
+        "claim": "The new EROFS_MAP_META branch in erofs_rebuild_load_chunk_index() calls erofs_get_chunk(dst_sb, 0, tail, map.m_plen) for the inline tail. erofs_get_chunk() dereferences sbi->chunkmgr without initializing it (only erofs_get_unhashed_chunk() lazily calls erofs_blob_init(); mkfs/main.c only pre-initializes the chunk manager for tar/--chunkbits modes). The in-code comment assumes preceding full blocks were first indexed with erofs_get_unhashed_chunk(), but for a FLAT_INLINE regular file with i_size exactly equal to the block size, nblocks == 0, so chunkbits == blkszbits, count == 1, and the only loop iteration maps at m_la = 0, which is already the META (inline) extent; erofs_get_chunk() then runs with dst_sb->chunkmgr == NULL and crashes. Such an inode is format-legal (the inline-area-crosses-blocks guard in __erofs_map_blocks() passes when the inline area is block-aligned) and the crafted image passes fsck.erofs, although mkfs.erofs itself never emits FLAT_INLINE for block-aligned sizes.",
+        "evidence": "lib/rebuild.c:308-319: the new 'if (map.m_flags & EROFS_MAP_META)' branch calls erofs_get_chunk(dst_sb, 0, tail, map.m_plen) (rebuild.c:319) guarded only by the comment 'Indexing the preceding full blocks with erofs_get_unhashed_chunk() initialized the chunk manager.' lib/blobchunk.c:88,100-102: erofs_get_chunk() takes 'chunkmgr = sbi->chunkmgr' with no NULL check and immediately walks 'chunkmgr->chunks[hash & 65535]'; contrast erofs_get_unhashed_chunk() (blobchunk.c:47-56) which lazily calls erofs_blob_init(). For i_size == blksz: rebuild.c:271-278 computes nblocks = BLK_ROUND_UP(i_size) - 1 = 0 so chunkbits stays blkszbits and count = 1; lib/data.c:104-121: tailpacking = true, pos = erofs_pos(sbi, BLK_ROUND_UP(i_size) - 1) = 0, so m_la = 0 >= pos takes the EROFS_MAP_META branch with m_plen = blksz; lib/data.c:163-169 permits it when erofs_blkoff(m_pa) == 0 (block-aligned inline area). erofs_rebuild_write_blob_index() (rebuild.c:439-443) uses a strict 'i_size < erofs_blksiz' so exactly the i_size == blksz boundary is routed into this path.",
+        "consequence": "mkfs.erofs performing a blob-index rebuild of a crafted (malicious or unusual) source image crashes with SIGSEGV (NULL + hash-controlled offset read/write in erofs_get_chunk). The base tree rejected such images cleanly with -EOPNOTSUPP, so this is a new denial-of-service crash on untrusted source images, e.g. in container/OCI layer rebuild pipelines. No memory corruption beyond the invalid access itself.",
+        "repro": {
+          "command": "python3 /tmp/repro/craft_fullblock_inline.py /tmp/repro/crafted.img && /tmp/repro/build-asan/fsck/fsck.erofs -d1 /tmp/repro/crafted.img && /tmp/repro/build-asan/mkfs/mkfs.erofs /tmp/repro/out.img /tmp/repro/crafted.img",
+          "base_result": "mkfs.erofs 1.9.4-gaa42697d: '//f: unsupported datalayout 2' -> '[Error 95] Operation not supported', exit 1, no crash, no output image",
+          "patched_result": "UBSan: 'blobchunk.c:100:7: runtime error: member access within null pointer of type struct erofs_chunkmgr'; AddressSanitizer: SEGV on unknown address 0x0000000ea9f8, READ access, #0 erofs_get_chunk blobchunk.c:102 <- #1 erofs_rebuild_load_chunk_index rebuild.c:319 <- #2 erofs_rebuild_write_blob_index rebuild.c:444 <- #3 erofs_rebuild_update_inode rebuild.c:489; non-ASan nomt build exits 139 (SIGSEGV). Note: fsck.erofs accepts the crafted source image (rc=0) before the rebuild",
+          "files": [
+            {
+              "name": "craft_fullblock_inline.py",
+              "content": "#!/usr/bin/env python3\n\"\"\"Craft an EROFS image with a FLAT_INLINE regular file whose i_size == blksz\nexactly (4096) and whose inline area starts block-aligned, so\nerofs_map_blocks() returns a full-block META extent and\nerofs_rebuild_load_chunk_index() calls erofs_get_chunk() as the FIRST chunk\noperation (never initializing sbi->chunkmgr).\"\"\"\nimport struct, sys\n\nB = 4096\nimg = bytearray(B * 4)\n\n# ---- superblock at offset 1024 ----\nsb = bytearray(128)\nstruct.pack_into(\"<I\", sb, 0, 0xE0F5E1E2)      # magic\nstruct.pack_into(\"<I\", sb, 4, 0)               # checksum (feature off)\nstruct.pack_into(\"<I\", sb, 8, 0)               # feature_compat (no sb_csum)\nsb[12] = 12                                    # blkszbits\nsb[13] = 0                                     # sb_extslots\nstruct.pack_into(\"<H\", sb, 14, 0)              # rootnid_2b = 0\nstruct.pack_into(\"<Q\", sb, 16, 2)              # inos\nstruct.pack_into(\"<Q\", sb, 24, 0)              # epoch\nstruct.pack_into(\"<I\", sb, 32, 0)              # fixed_nsec\nstruct.pack_into(\"<I\", sb, 36, 4)              # blocks_lo\nstruct.pack_into(\"<I\", sb, 40, 1)              # meta_blkaddr\nstruct.pack_into(\"<I\", sb, 44, 0)              # xattr_blkaddr\nstruct.pack_into(\"<I\", sb, 88, 0)              # feature_incompat\nstruct.pack_into(\"<H\", sb, 92, 0)              # available_compr_algs\nstruct.pack_into(\"<H\", sb, 94, 0)              # extra_devices\nstruct.pack_into(\"<H\", sb, 96, 0)              # devt_slotoff\nsb[98] = 12                                    # dirblkbits\nsb[99] = 0                                     # xattr_prefix_count\nstruct.pack_into(\"<I\", sb, 100, 0)             # xattr_prefix_start\nstruct.pack_into(\"<Q\", sb, 104, 0)             # packed_nid\nstruct.pack_into(\"<I\", sb, 116, 0)             # build_time\nimg[1024:1024 + 128] = sb\n\n# ---- block 1: inode area ----\nblk1 = bytearray(B)\n# root dir inode (extended, FLAT_INLINE) at slot 0\next = bytearray(64)\nstruct.pack_into(\"<H\", ext, 0, (2 << 1) | 1)   # i_format: FLAT_INLINE + EXTENDED\nstruct.pack_into(\"<H\", ext, 2, 0)              # i_xattr_icount\nstruct.pack_into(\"<H\", ext, 4, 0o40755)        # i_mode\nstruct.pack_into(\"<H\", ext, 6, 2)              # i_nb (nlink placeholder)\nstruct.pack_into(\"<Q\", ext, 8, 41)              # i_size = dirent area size\nstruct.pack_into(\"<I\", ext, 16, 0)              # i_u\nstruct.pack_into(\"<I\", ext, 20, 1)             # i_ino\nstruct.pack_into(\"<I\", ext, 24, 0)             # i_uid\nstruct.pack_into(\"<I\", ext, 28, 0)             # i_gid\nstruct.pack_into(\"<Q\", ext, 32, 0)             # i_mtime\nstruct.pack_into(\"<I\", ext, 40, 0)             # i_mtime_nsec\nstruct.pack_into(\"<I\", ext, 44, 2)             # i_nlink\nblk1[0:64] = ext\n\n# dirents (inline dir data) at block1 offset 64\ndef dirent(nid, nameoff, ftype):\n    return struct.pack(\"<QHBB\", nid, nameoff, ftype, 0)\n\nde = dirent(0, 36, 2) + dirent(0, 37, 2) + dirent(127, 39, 1)\nnames = b\".\\0..\\0f\\0\"  # \".\" at 36, \"..\" at 37? -> 36:\".\" 37:\"..\" 39:\"f\"\n# layout: 36 \".\", 37-38 \"..\", 39 \"f\", 40 \"\\0\"\ndiroff = 64\nblk1[diroff:diroff + len(de)] = de\nblk1[diroff + 36:diroff + 41] = b\".\" + b\"..\" + b\"f\\x00\"\n\n# file inode (compact, FLAT_INLINE, nlink==1) at slot 127 -> offset 4064\ncmp_ = bytearray(32)\nstruct.pack_into(\"<H\", cmp_, 0, (2 << 1) | 0 | (1 << 4))  # FLAT_INLINE+COMPACT+NLINK_1\nstruct.pack_into(\"<H\", cmp_, 2, 0)             # i_xattr_icount\nstruct.pack_into(\"<H\", cmp_, 4, 0o100644)      # i_mode\nstruct.pack_into(\"<H\", cmp_, 6, 0)             # i_nb.startblk_hi\nstruct.pack_into(\"<I\", cmp_, 8, 4096)          # i_size == blksz  <-- the trigger\nstruct.pack_into(\"<I\", cmp_, 12, 0)            # i_mtime\nstruct.pack_into(\"<I\", cmp_, 16, 0)            # i_u.startblk_lo\nstruct.pack_into(\"<I\", cmp_, 20, 2)            # i_ino\nstruct.pack_into(\"<H\", cmp_, 24, 0)            # i_uid\nstruct.pack_into(\"<H\", cmp_, 26, 0)            # i_gid\nstruct.pack_into(\"<I\", cmp_, 28, 0)            # i_reserved\nblk1[4064:4096] = cmp_\nimg[B:2 * B] = blk1\n\n# ---- block 2: the file's full-block \"inline data\" (m_pa lands here, block aligned) ----\nimg[2 * B:3 * B] = (b\"ERofs-inline-tail-\" * 256)[:B]\n\nopen(sys.argv[1], \"wb\").write(img)\nprint(\"crafted image written:\", sys.argv[1], len(img), \"bytes\")\n"
+            }
+          ]
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F2",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "CONFIRMED_REGRESSION",
+        "patch_index": 1,
+        "location": "lib/rebuild.c:334",
+        "title": "FLAT_INLINE inode with garbage i_blkaddr silently emits a dangling chunk reference",
+        "claim": "The patch newly routes FLAT_INLINE files with i_size >= blksz through erofs_rebuild_load_chunk_index(), but the raw i_blkaddr is trusted without validation. erofs_read_inode_from_disk() normalizes an all-ones i_blkaddr to EROFS_NULL_ADDR only for EROFS_INODE_FLAT_PLAIN (lib/namei.c:141-143), and __erofs_map_blocks() treats NULL_ADDR as a hole only when !tailpacking (lib/data.c:104-107), so a FLAT_INLINE inode with a garbage/all-ones i_blkaddr falls into the MAPPED branch where m_pa = erofs_pos(sbi, i_blkaddr) + m_la wraps around (~0xFFFFFFFFFFFF000). The only guard in the new path (rebuild.c:334, erofs_blkoff(src, mdev.m_pa) != 0 -> -EFSCORRUPTED) passes because the wrapped address is block-aligned, and erofs_get_unhashed_chunk() performs no blkaddr validation, so mkfs completes rc=0 and emits a chunk index referencing nonexistent source data (a dangling reference). The base tree rejected the whole rebuild for such images with -EOPNOTSUPP, so the fail-open behavior is newly reachable; the class 'mkfs trusts source block addresses' was pre-existing only for FLAT_PLAIN with non-all-ones garbage i_blkaddr.",
+        "evidence": "lib/namei.c:141-143 (normalization gated on FLAT_PLAIN); lib/data.c:104-107 (hole shortcut gated on !tailpacking) and lib/data.c:112-114 (m_pa = erofs_pos(sbi, vi->u.i_blkaddr) + m_la); lib/rebuild.c:323-346 (newly reachable MAPPED branch for FLAT_INLINE; only erofs_blkoff != 0 is rejected at rebuild.c:334-337); lib/data.c:182-209 erofs_map_dev() does no bounds check for the primary device; lib/blobchunk.c:43-66 erofs_get_unhashed_chunk() stores blkaddr verbatim. Reproduced with a crafted FLAT_INLINE inode (i_size = 2*blksz + 100, i_blkaddr = 0xFFFFFFFF:FFFF) that passes fsck.erofs.",
+        "consequence": "mkfs.erofs silently succeeds (rc=0) and produces a rebuilt image whose file data is wrong: reads resolve the dangling chunk reference to out-of-range source blocks and return zeros/garbage instead of the rebuild failing. The corrupted blob-index can propagate into downstream incremental rebuilds that trust it. Root-cause note per peer audit: the defect is fail-open emission of a dangling chunk reference rather than divergence from well-defined source data (the source itself has no valid blocks there).",
+        "repro": {
+          "command": "python3 /tmp/repro/craft_nulladdr_inline.py /tmp/repro/crafted2.img && /tmp/repro/build-asan/mkfs/mkfs.erofs /tmp/repro/c2out.img /tmp/repro/crafted2.img && /tmp/repro/build-asan/fsck/fsck.erofs --device=/tmp/repro/crafted2.img --extract=DIR /tmp/repro/c2out.img",
+          "base_result": "mkfs.erofs 1.9.4-gaa42697d: '//f: unsupported datalayout 2' -> -EOPNOTSUPP, exit 1, no output image",
+          "patched_result": "mkfs.erofs 1.9.4-g76f719f: rc=0, 'Filesystem total inodes: 2', rebuild reported as successful; extraction of /f yields 8292 bytes whose first 8192 bytes are all zero (dangling reference) while only the 100-byte inline tail is correct; fsck of the rebuilt image also passes rc=0",
+          "files": [
+            {
+              "name": "craft_nulladdr_inline.py",
+              "content": "#!/usr/bin/env python3\n\"\"\"Variant: FLAT_INLINE file with i_size = 2 blocks + 100 tail and\ni_blkaddr = 0xFFFFFFFF:FFFF (all ones, i.e. EROFS_NULL_ADDR-like garbage).\nLegit mkfs images never produce this, but the patch's new FLAT_INLINE path\nfeeds the raw i_blkaddr into a chunk index without validation.\"\"\"\nimport struct, sys\n\nB = 4096\nimg = bytearray(B * 4)\n\n# superblock (same as before)\nsb = bytearray(128)\nstruct.pack_into(\"<I\", sb, 0, 0xE0F5E1E2)\nstruct.pack_into(\"<I\", sb, 8, 0)\nsb[12] = 12\nsb[13] = 0\nstruct.pack_into(\"<H\", sb, 14, 0)\nstruct.pack_into(\"<Q\", sb, 16, 2)\nstruct.pack_into(\"<I\", sb, 36, 4)\nstruct.pack_into(\"<I\", sb, 40, 1)\nstruct.pack_into(\"<I\", sb, 88, 0)\nsb[98] = 12\nimg[1024:1024 + 128] = sb\n\nblk1 = bytearray(B)\next = bytearray(64)\nstruct.pack_into(\"<H\", ext, 0, (2 << 1) | 1)\nstruct.pack_into(\"<H\", ext, 4, 0o40755)\nstruct.pack_into(\"<Q\", ext, 8, 41)\nstruct.pack_into(\"<I\", ext, 44, 2)\nblk1[0:64] = ext\n\ndef dirent(nid, nameoff, ftype):\n    return struct.pack(\"<QHBB\", nid, nameoff, ftype, 0)\n\nde = dirent(0, 36, 2) + dirent(0, 37, 2) + dirent(127, 39, 1)\nblk1[64:64 + len(de)] = de\nblk1[64 + 36:64 + 41] = b\".\" + b\"..\" + b\"f\\x00\"\n\n# file inode: compact FLAT_INLINE, i_size = 8292 (2 blocks + 100 tail),\n# i_blkaddr = 0xFFFFFFFF:FFFF (garbage / NULL_ADDR pattern)\ncmp_ = bytearray(32)\nstruct.pack_into(\"<H\", cmp_, 0, (2 << 1) | 0 | (1 << 4))\nstruct.pack_into(\"<H\", cmp_, 2, 0)\nstruct.pack_into(\"<H\", cmp_, 4, 0o100644)\nstruct.pack_into(\"<H\", cmp_, 6, 0xFFFF)          # i_nb.startblk_hi\nstruct.pack_into(\"<I\", cmp_, 8, 2 * B + 100)     # i_size\nstruct.pack_into(\"<I\", cmp_, 12, 0)\nstruct.pack_into(\"<I\", cmp_, 16, 0xFFFFFFFF)    # i_u.startblk_lo\nstruct.pack_into(\"<I\", cmp_, 20, 2)\nblk1[4064:4096] = cmp_\nimg[B:2 * B] = blk1\nimg[2 * B:3 * B] = (b\"TAILDATA-\" * 512)[:B]\n\nopen(sys.argv[1], \"wb\").write(img)\nprint(\"written\", sys.argv[1])\n"
+            }
+          ]
+        },
+        "proposed_by": "GLM-5.3",
+        "audited_by": "DeepSeek-V4.1-Flash"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "GLM-5.3",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 2401
+  },
+  "usage": {
+    "primary": {
+      "display_name": "GLM-5.3",
+      "requests": 80,
+      "input_tokens": 162578,
+      "output_tokens": 85722,
+      "cache_read_tokens": 8269760,
+      "cache_creation_tokens": 0,
+      "total_tokens": 248300,
+      "blocked_requests": 0,
+      "errors": 2
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 30,
+      "input_tokens": 62345,
+      "output_tokens": 94571,
+      "cache_read_tokens": 1611520,
+      "cache_creation_tokens": 0,
+      "total_tokens": 156916,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": []
+}

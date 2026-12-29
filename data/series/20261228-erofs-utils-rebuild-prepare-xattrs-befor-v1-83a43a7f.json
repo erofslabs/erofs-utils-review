@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-28T21:34:16Z",
+  "series": {
+    "id": "20261228-erofs-utils-rebuild-prepare-xattrs-befor-v1-83a43a7f",
+    "subject": "erofs-utils: rebuild: prepare xattrs before sizing compressed indexes",
+    "normalized_subject": "erofs-utils: rebuild: prepare xattrs before sizing compressed indexes",
+    "version": 1,
+    "author": "Wenyuan Xu <sereno.xu@deepseek.com>",
+    "date_utc": "2026-12-28T13:55:22+01:00",
+    "lore_url": "https://patch.msgid.link/20261228125522.44517-1-xiang.gao@docker.com",
+    "message_id": "20261228125522.44517-1-xiang.gao@docker.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "164478c7793d",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "164478c7793d"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The commit defers compressed-index layout selection in rebuild mode until the destination xattrs are final, keeps the extents format for source inodes that used it, and avoids 8-byte extent records on external devices. Both precheck builds (mt-asan, nomt) pass with no warnings. No defect remains on HEAD: an A/B reproducer shows the parent commit aborts in z_erofs_write_metadata() when a shared source xattr becomes inline on rebuild, while HEAD rebuilds, passes fsck and extracts bit-identical data across compact, 48-bit extents, ztailpacking, mixed-algorithm and multi-device scenarios; the peer audit rejected all five candidate risks.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 5
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": true,
+    "fallback_reason": "Round 1A independent peer proposal did not complete: peer-claude exited with code 124 after 900s (104 tool calls, no final answer). It was replaced by a time-boxed targeted peer audit (6 tool calls) of the primary's five dismissed risk hypotheses.",
+    "duration_sec": 2574
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 129,
+      "input_tokens": 410236,
+      "output_tokens": 108891,
+      "cache_read_tokens": 15833808,
+      "cache_creation_tokens": 0,
+      "total_tokens": 519127,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 71,
+      "input_tokens": 200267,
+      "output_tokens": 187946,
+      "cache_read_tokens": 9833792,
+      "cache_creation_tokens": 0,
+      "total_tokens": 388213,
+      "blocked_requests": 0,
+      "errors": 1
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-28T21:34:16Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "164478c7793d"
+  ]
+}

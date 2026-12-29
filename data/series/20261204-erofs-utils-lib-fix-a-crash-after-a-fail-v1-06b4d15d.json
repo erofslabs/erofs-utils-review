@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-29T05:23:02Z",
+  "series": {
+    "id": "20261204-erofs-utils-lib-fix-a-crash-after-a-fail-v1-06b4d15d",
+    "subject": "erofs-utils: lib: fix a crash after a failed write of long xattr prefixes",
+    "normalized_subject": "erofs-utils: lib: fix a crash after a failed write of long xattr prefixes",
+    "version": 1,
+    "author": "Mikhail Malyshev <mike.malyshev@gmail.com>",
+    "date_utc": "2026-12-04T08:32:17Z",
+    "lore_url": "https://patch.msgid.link/20261204083218.1068082-16-mike.malyshev@gmail.com",
+    "message_id": "20261204083218.1068082-16-mike.malyshev@gmail.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "3a167ffbf22b",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "3a167ffbf22b"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The commit sets bh->op to erofs_drop_directly_bhops right after erofs_balloc() in erofs_xattr_flush_name_prefixes() and drops the two later assignments, so a failed long-xattr-prefix write no longer leaves an uninitialized flush operation for teardown to call. Both precheck builds (mt-asan, nomt) pass and no follow-up commit touches lib/xattr.c, so the target commit is current HEAD. No defects were found by either reviewer; an A/B reproducer that forces the prefix write to fail shows a SEGV in __erofs_bflush() on the parent commit 5b118f9 and a clean exit (rc=1) on HEAD.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 509
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 28,
+      "input_tokens": 55872,
+      "output_tokens": 22213,
+      "cache_read_tokens": 1124864,
+      "cache_creation_tokens": 0,
+      "total_tokens": 78085,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 15,
+      "input_tokens": 25434,
+      "output_tokens": 18804,
+      "cache_read_tokens": 513024,
+      "cache_creation_tokens": 0,
+      "total_tokens": 44238,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-29T05:23:02Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "3a167ffbf22b"
+  ]
+}

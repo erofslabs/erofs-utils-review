@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-29T04:36:13Z",
+  "series": {
+    "id": "20261204-erofs-utils-lib-do-not-drop-a-data-buffe-v1-f504d811",
+    "subject": "erofs-utils: lib: do not drop a data buffer that was never allocated",
+    "normalized_subject": "erofs-utils: lib: do not drop a data buffer that was never allocated",
+    "version": 1,
+    "author": "Mikhail Malyshev <mike.malyshev@gmail.com>",
+    "date_utc": "2026-12-04T08:32:10Z",
+    "lore_url": "https://patch.msgid.link/20261204083218.1068082-9-mike.malyshev@gmail.com",
+    "message_id": "20261204083218.1068082-9-mike.malyshev@gmail.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "3a167ffbf22b",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "a73455223ef8"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "Commit a73455223ef8 guards erofs_bdrop() with !IS_ERR(bh) in erofs_write_compressed_file() so a failed erofs_balloc() no longer passes an ERR_PTR to erofs_bdrop(); the guard is unchanged at current experimental HEAD (3a167ffbf22b) and both precheck builds (mt-asan, nomt) pass with 0 warnings. No in-scope defects remain on HEAD: both reviewers independently found none, and forcing erofs_balloc() to fail on the patched path yields a clean -ENOMEM return instead of the previous ERR_PTR dereference. One pre-existing crash in erofs_balloc()'s own OOM path (untouched code, also reproducible through untouched callers) was reproduced on HEAD but excluded as out of scope after peer audit.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 1
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 604
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 33,
+      "input_tokens": 96219,
+      "output_tokens": 42216,
+      "cache_read_tokens": 1517924,
+      "cache_creation_tokens": 0,
+      "total_tokens": 138435,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 16,
+      "input_tokens": 46796,
+      "output_tokens": 24160,
+      "cache_read_tokens": 404544,
+      "cache_creation_tokens": 0,
+      "total_tokens": 70956,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-29T04:36:13Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "a73455223ef8"
+  ]
+}

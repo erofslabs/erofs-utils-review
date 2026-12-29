@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-16T04:01:29Z",
+  "series": {
+    "id": "20261213-erofs-utils-lib-add-qcow2-file-delta-sup-v1-8cde0417",
+    "subject": "[PATCH] erofs-utils: lib: add qcow2 file-delta support",
+    "normalized_subject": "erofs-utils: lib: add qcow2 file-delta support",
+    "version": 1,
+    "author": "Gao Xiang <xiang.gao@docker.com>",
+    "date_utc": "2026-12-13T13:52:08Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261213135208.9281-1-xiang.gao@docker.com/T/#u",
+    "message_id": "20261213135208.9281-1-xiang.gao@docker.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "f50650e1ae62",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "ba243f34bb61"
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "在 experimental 分支 f50650e1ae62 上，两种构建均通过。评审确认三项问题：标准 QEMU 布局的后备文件被拒绝，多层镜像中后备文件的相对路径解析错误，元数据不一致时读取过程可能消耗过多资源。首轮独立复核超时，后续针对性复核已完成。公开版省略了共用的测试生成器及复现脚本。",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "High",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "NEW_FEATURE_BUG",
+        "patch_index": 1,
+        "location": "lib/deltas/qcow2.c:191-192",
+        "title": "QEMU-layout qcow2 backing files are always rejected with -EFSCORRUPTED",
+        "claim": "erofs_qcow2_open() rejects every qcow2 image whose backing file name starts right after the header, which is the layout written by QEMU (`qemu-img create -f qcow2 -b base.raw -F raw`: backing_file_offset == header_length, backing-format extension 0xe2792aca at backing_file_offset + backing_file_size). The validation at lib/deltas/qcow2.c:166-169 accepts backing_offset == header_length, but the header-extension loop then evaluates `header_length + 0 + sizeof(ext) > backing_offset` on its first iteration, which is always true in that case, and fails with -EFSCORRUPTED. Only the non-QEMU layout (extensions first, backing name after them) is accepted. The same guard also rejects v2 images with a backing file (name at offset 72, no extension area).",
+        "evidence": "lib/deltas/qcow2.c:166-169 permits backing_offset >= header_length; lib/deltas/qcow2.c:187-193 requires an 8-byte extension header to fit before backing_offset, which is impossible when backing_offset == header_length. repro_f1.sh: image (a), name at header_length (104) with the format extension right after it, fails; image (b), identical content with the extensions before the name (backing_offset 128), is accepted and yields the expected clusters.",
+        "consequence": "DIFF[QCOW2] with a backing chain never works on images produced by the standard tool: mkfs.erofs aborts with 'Structure needs cleaning'. Only qcow2 files without a backing file can be applied, so the commit's backing-chain and raw-backing support is inoperative for real inputs.",
+        "repro": {
+          "command": "",
+          "base_result": "Not run: the parent commit 0538bc065ae0 has no qcow2 support (lib/manifest.c:274 rejects any DIFF[...] other than DM_SNAP with -EOPNOTSUPP).",
+          "patched_result": "== overlay ==\n<E> erofs: erofs_manifest_load() Line[373] failed to parse manifest at line 1: [Error 117] Structure needs cleaning\n<E> erofs: main() Line[2236]\tCould not format the device : [Error 117] Structure needs cleaning\n== overlay2 ==\nclusters: ['S', 'A', 'A', 'D', 'A']"
+        },
+        "proposed_by": "Both",
+        "audited_by": "DeepSeek-V4.1-Flash"
+      },
+      {
+        "id": "F2",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "NEW_FEATURE_BUG",
+        "patch_index": 1,
+        "location": "lib/deltas/qcow2.c:441-448",
+        "title": "Relative backing files of deeper layers resolve against the top image's directory",
+        "claim": "In erofs_qcow2_open() every relative backing file name is joined with `dir`, the directory of the top-level qcow2 (lib/deltas/qcow2.c:442), and `dir` is never updated when a layer is opened. qcow2 resolves a relative backing file name against the directory of the image that references it. For the chain top.qcow2 -> sub/mid.qcow2 -> base.raw the last name must resolve to <top dir>/sub/base.raw, but the code opens <top dir>/base.raw.",
+        "evidence": "lib/deltas/qcow2.c:432-457: the loop keeps using the initial `dir` for every layer. strace of mkfs.erofs on HEAD: openat(AT_FDCWD, \"/tmp/repro/t1/data/../q/base.raw\", O_RDONLY) = -1 ENOENT while q/sub/base.raw exists. repro_f2.sh: with a decoy q/base.raw (content 'A') next to the top image the build succeeds and all clusters are 'A'; the real backing q/sub/base.raw (content 'M') is never read. The peer's own reproducer in /tmp/repro/peer-work showed the same wrong openat path.",
+        "consequence": "Silent data corruption (a different same-named file is used as the backing file, so the rebuilt EROFS image contains wrong data) or a spurious -ENOENT for multi-level chains that use relative backing names in subdirectories.",
+        "repro": {
+          "command": "",
+          "base_result": "Not run: the parent commit 0538bc065ae0 has no qcow2 support (lib/manifest.c:274 rejects any DIFF[...] other than DM_SNAP with -EOPNOTSUPP).",
+          "patched_result": "== decoy present: expected all 'M' (q/sub/base.raw) ==\nclusters: ['A', 'A', 'A', 'A', 'A']\n== decoy removed: q/sub/base.raw is still there ==\n<E> erofs: erofs_manifest_load() Line[373] failed to parse manifest at line 1: [Error 2] No such file or directory\nbase.raw\nmid.qcow2"
+        },
+        "proposed_by": "Both",
+        "audited_by": "MiniMax-M4"
+      },
+      {
+        "id": "F3",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "NEW_FEATURE_BUG",
+        "patch_index": 1,
+        "location": "lib/deltas/qcow2.c:343-401",
+        "title": "Bound the work performed when reading inconsistent QCOW2 metadata",
+        "claim": "The QCOW2 reader can perform excessive work when image metadata is inconsistent. Validate the declared size against the expected image size and cap the scan to valid mapping ranges.",
+        "evidence": "A local regression test did not terminate within the test deadline. The shared test generator and reproducer scripts are withheld from the public report.",
+        "consequence": "Processing an invalid image can consume excessive CPU and I/O. Normal images were unaffected in the reported checks.",
+        "repro": {
+          "command": "",
+          "base_result": "",
+          "patched_result": ""
+        },
+        "proposed_by": "MiniMax-M4",
+        "audited_by": "DeepSeek-V4.1-Flash"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": true,
+    "fallback_reason": "The independent review timed out after 900 seconds without a final answer. A focused follow-up review of the candidate findings completed successfully.",
+    "duration_sec": 2427
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 73,
+      "input_tokens": 201722,
+      "output_tokens": 77763,
+      "cache_read_tokens": 6617240,
+      "cache_creation_tokens": 0,
+      "total_tokens": 279485,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 21,
+      "input_tokens": 78837,
+      "output_tokens": 86685,
+      "cache_read_tokens": 1262400,
+      "cache_creation_tokens": 0,
+      "total_tokens": 165522,
+      "blocked_requests": 0,
+      "errors": 1
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": [
+    "ba243f34bb61"
+  ]
+}

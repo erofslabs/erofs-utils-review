@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-29T05:14:14Z",
+  "series": {
+    "id": "20261204-erofs-utils-lib-report-a-failure-of-the--v1-e937e7cc",
+    "subject": "erofs-utils: lib: report a failure of the one-shot erofs_sha256()",
+    "normalized_subject": "erofs-utils: lib: report a failure of the one-shot erofs_sha256()",
+    "version": 1,
+    "author": "Mikhail Malyshev <mike.malyshev@gmail.com>",
+    "date_utc": "2026-12-04T08:32:16Z",
+    "lore_url": "https://patch.msgid.link/20261204083218.1068082-15-mike.malyshev@gmail.com",
+    "message_id": "20261204083218.1068082-15-mike.malyshev@gmail.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "3a167ffbf22b",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "5b118f968460"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The commit turns the one-shot erofs_sha256() into an error-returning function and handles failure at all three call sites (chunk lookup and zero-chunk setup fail with -EIO, compressed-data dedupe is skipped). Both precheck builds (mt-asan, nomt) pass and no commit after 5b118f968460 touches the four changed files. No defect was found: a fault-injection run that forces EVP_Digest() to fail shows the chunk path failing cleanly with EIO and the dedupe path completing with dedupe skipped and no ASan report; the two low-severity peer observations (ignored return in the non-compiled UNITTEST block, silent dedupe skip) were rejected as test-only/nit and documented intent.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 2
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 292
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 14,
+      "input_tokens": 42758,
+      "output_tokens": 12177,
+      "cache_read_tokens": 432116,
+      "cache_creation_tokens": 0,
+      "total_tokens": 54935,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 13,
+      "input_tokens": 24557,
+      "output_tokens": 20073,
+      "cache_read_tokens": 463808,
+      "cache_creation_tokens": 0,
+      "total_tokens": 44630,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-29T05:14:14Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "5b118f968460"
+  ]
+}

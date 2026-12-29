@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-29T05:08:59Z",
+  "series": {
+    "id": "20261204-erofs-utils-lib-propagate-inode-buffer-a-v1-58a24b5d",
+    "subject": "erofs-utils: lib: propagate inode buffer and tail write errors",
+    "normalized_subject": "erofs-utils: lib: propagate inode buffer and tail write errors",
+    "version": 1,
+    "author": "Mikhail Malyshev <mike.malyshev@gmail.com>",
+    "date_utc": "2026-12-04T08:32:08Z",
+    "lore_url": "https://patch.msgid.link/20261204083218.1068082-7-mike.malyshev@gmail.com",
+    "message_id": "20261204083218.1068082-7-mike.malyshev@gmail.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "3a167ffbf22b",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "6759517effef"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The commit makes previously ignored inode-buffer, tail-block, full-block symlink and special-inode (packed/metabox) write errors fatal, and revokes the inode buffer when inline-buffer attachment fails; no follow-up commit touches lib/fragments.c, lib/inode.c or lib/metabox.c, so the code under review is identical at current experimental HEAD. Both precheck builds (mt-asan and nomt, -Werror) pass, and success-path images (fragments, 512-byte blocks, metabox, compressed dirs, metazone) build and fsck cleanly under ASan. Targeted fault injection (RLIMIT_FSIZE sweeps and a gdb-forced tail-end failure in erofs_mkfs_build_special_from_fd) exercised the new symlink, DIR_BH and special-inode error paths with no ASan report or crash; no defects were accepted or disputed.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 2
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1134
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 58,
+      "input_tokens": 114225,
+      "output_tokens": 47620,
+      "cache_read_tokens": 4214884,
+      "cache_creation_tokens": 0,
+      "total_tokens": 161845,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 31,
+      "input_tokens": 60924,
+      "output_tokens": 68665,
+      "cache_read_tokens": 2310272,
+      "cache_creation_tokens": 0,
+      "total_tokens": 129589,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-29T05:08:59Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "6759517effef"
+  ]
+}

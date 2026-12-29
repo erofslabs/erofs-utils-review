@@ -1,0 +1,81 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-16T01:59:30Z",
+  "series": {
+    "id": "20261207-erofs-utils-lib-fix-incremental-builds-w-v1-c762b061",
+    "subject": "[PATCH] erofs-utils: lib: fix incremental builds without `-z`",
+    "normalized_subject": "erofs-utils: lib: fix incremental builds without `-z`",
+    "version": 1,
+    "author": "Seula Lee <seula2.lee@lge.com>",
+    "date_utc": "2026-12-07T09:19:21Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261207091921.3056486-1-seula2.lee@lge.com/T/#u",
+    "message_id": "20261207091921.3056486-1-seula2.lee@lge.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental",
+    "base_commit": "8d61630b5777",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "This patch fixes a NULL-compressor crash (assertion/segfault in erofs_compress_destsize) on `mkfs.erofs --incremental=data` runs that add >4KiB files to a base image built with compression while passing no `-z`, by replacing the base-image-loaded `sbi->available_compr_algs` guard with a new `z_erofs_has_compressors()` helper that checks whether compressors were actually configured for the current run. git am applied cleanly and both mt-asan and nomt full-feature builds passed with -Werror. Both reviewers independently verified the fix: the exact commit-message reproducer aborts on the base tree and succeeds on the patched tree (fsck clean), incremental-with-`-z` and tar-source compression paths are unaffected, and byte-identical output was confirmed for non-incremental builds. No defects found; patch is correct and narrowly scoped.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "GLM-5.3",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1055
+  },
+  "usage": {
+    "primary": {
+      "display_name": "GLM-5.3",
+      "requests": 42,
+      "input_tokens": 152896,
+      "output_tokens": 19471,
+      "cache_read_tokens": 1236736,
+      "cache_creation_tokens": 0,
+      "total_tokens": 172367,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 44,
+      "input_tokens": 105770,
+      "output_tokens": 56896,
+      "cache_read_tokens": 4059776,
+      "cache_creation_tokens": 0,
+      "total_tokens": 162666,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-16T03:08:51Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "f50650e1ae62"
+  ]
+}

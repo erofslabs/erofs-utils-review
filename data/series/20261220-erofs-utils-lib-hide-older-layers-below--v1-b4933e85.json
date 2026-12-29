@@ -1,0 +1,90 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-26T13:36:16Z",
+  "series": {
+    "id": "20261220-erofs-utils-lib-hide-older-layers-below--v1-b4933e85",
+    "subject": "[PATCH] erofs-utils: lib: hide older layers below non-directory entries",
+    "normalized_subject": "erofs-utils: lib: hide older layers below non-directory entries",
+    "version": 1,
+    "author": "Todd Neal <tnealt@amazon.com>",
+    "date_utc": "2026-12-20T15:34:45Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/20261220153445.193965-1-tnealt@amazon.com/T/#u",
+    "message_id": "20261220153445.193965-1-tnealt@amazon.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental",
+    "base_commit": "84af3c8d5ddb",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "The patch broadens the lower-layer check in both erofs-utils merge paths (rebuild and incremental) from whiteout-only to any non-directory, marking the merged directory trusted.overlay.opaque instead of silently merging layers below it; git am was clean and both precheck builds passed with 0 warnings. An A/B of 52 rebuild layer stacks and 9 incremental cases against the overlayfs lookup model shows the patched build matches the model everywhere while the base build leaks lower directory contents in 10 stacks, with no ASan/LSan/UBSan reports and no behaviour changes outside the intended cases. No defect attributable to this patch was found; the single open item is a peer-proposed gap for base dirents with file_type == EROFS_FT_UNKNOWN, which I verified behaves identically on the base and patched builds (pre-existing, and unreachable with images produced by mkfs.erofs).",
+  "findings": {
+    "accepted": [],
+    "disputed": [
+      {
+        "id": "D1",
+        "severity": "Low",
+        "location": "lib/rebuild.c:764-778",
+        "title": "Base dirents with file_type == EROFS_FT_UNKNOWN are excluded from the new opaque marking (unchanged, pre-existing path)",
+        "primary_position": "The code reading is correct, but this is not a defect of this patch. For a base dirent with de_ftype == EROFS_FT_UNKNOWN the old and new code execute exactly the same path: the old `if (ctx->de_ftype == EROFS_FT_DIR || ctx->de_ftype == EROFS_FT_UNKNOWN)` recursion block became the new `else` branch verbatim (lib/rebuild.c:772-778), so the merged directory is still re-keyed to the base nid and never marked opaque. I verified this empirically by hex-patching a base image so the dirent for /x carries file_type 0 while its inode stays a regular file, then running an incremental build that adds a directory /x: BOTH the base and the patched ASan builds abort identically with `mkfs.erofs: rebuild.c:810: erofs_rebuild_load_basedir: Assertion '!(1)' failed` (rc=-6). The abort comes from the guard added by commit c15004f (2024), not from this patch, and that same commit documents the precondition as 'impossible with the current mkfs' (lib/rebuild.c:805-807); dirent ftype is always written from the inode mode via erofs_mode_to_ftype(), so reaching the state requires a foreign or hand-crafted base image. Treating EROFS_FT_UNKNOWN as 'possibly a directory' is also the pre-existing convention elsewhere in the tree (lib/dir.c:231). The patch is complete for every image mkfs.erofs can produce.",
+        "peer_position": "DeepSeek-V4.1-Flash proposed this as a Medium finding (B1): because the incremental path classifies the base entry solely from ctx->de_ftype and routes EROFS_FT_UNKNOWN into the directory-merge branch, a base image whose dirents carry FT_UNKNOWN over a non-directory inode is neither marked opaque nor skipped; erofs_rebuild_load_basedir() then reads the base inode, hits !S_ISDIR(fakeinode.i_mode) at lib/rebuild.c:809-812, executes DBG_BUGON(1) (assert(0) in non-NDEBUG builds) and returns 0 without setting trusted.overlay.opaque, so layers below the non-directory become visible again when the output is stacked. The peer cited commit c15004f as evidence that this state was explicitly contemplated, and explicitly framed it as 'an incomplete fix rather than a regression in the common case', noting that current mkfs.erofs does not emit FT_UNKNOWN. The peer independently confirmed the normal rebuild and incremental cases are correct on the patched build and leak on the base build, with fsck.erofs and ASan/LSan clean."
+      }
+    ],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1713
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 59,
+      "input_tokens": 144602,
+      "output_tokens": 73931,
+      "cache_read_tokens": 4726272,
+      "cache_creation_tokens": 0,
+      "total_tokens": 218533,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 48,
+      "input_tokens": 103046,
+      "output_tokens": 107570,
+      "cache_read_tokens": 4552064,
+      "cache_creation_tokens": 0,
+      "total_tokens": 210616,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": [
+    "61dd6e414a89"
+  ]
+}

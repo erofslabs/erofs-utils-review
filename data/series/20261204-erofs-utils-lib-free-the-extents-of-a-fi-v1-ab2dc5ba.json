@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-29T04:47:49Z",
+  "series": {
+    "id": "20261204-erofs-utils-lib-free-the-extents-of-a-fi-v1-ab2dc5ba",
+    "subject": "erofs-utils: lib: free the extents of a file that fails to commit",
+    "normalized_subject": "erofs-utils: lib: free the extents of a file that fails to commit",
+    "version": 1,
+    "author": "Mikhail Malyshev <mike.malyshev@gmail.com>",
+    "date_utc": "2026-12-04T08:32:05Z",
+    "lore_url": "https://patch.msgid.link/20261204083218.1068082-4-mike.malyshev@gmail.com",
+    "message_id": "20261204083218.1068082-4-mike.malyshev@gmail.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "3a167ffbf22b",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "31b58974ceda"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "Commit 31b58974ceda adds a shared z_erofs_free_extents() helper and frees the compression context's extents on the pre-attachment error paths of erofs_commit_compressed_file(), fixing a leak when fragment commit or metadata-context allocation fails; the rebuild-path change is a pure refactor. Both precheck builds (mt-asan, nomt) pass with 0 warnings, and a gdb fault injection of the attach failure on current experimental HEAD showed the helper being called with a non-empty list and no ASan/UBSan diagnostics. No defects remain on HEAD: the independent primary review and the peer review both returned no findings.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 339
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 22,
+      "input_tokens": 58480,
+      "output_tokens": 19842,
+      "cache_read_tokens": 866568,
+      "cache_creation_tokens": 0,
+      "total_tokens": 78322,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 18,
+      "input_tokens": 46174,
+      "output_tokens": 14945,
+      "cache_read_tokens": 642304,
+      "cache_creation_tokens": 0,
+      "total_tokens": 61119,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-29T04:47:49Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "31b58974ceda"
+  ]
+}

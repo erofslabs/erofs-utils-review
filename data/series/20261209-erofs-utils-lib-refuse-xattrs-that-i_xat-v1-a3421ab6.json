@@ -1,0 +1,135 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-28T13:43:23Z",
+  "series": {
+    "id": "20261209-erofs-utils-lib-refuse-xattrs-that-i_xat-v1-a3421ab6",
+    "subject": "erofs-utils: lib: refuse xattrs that i_xattr_icount can't describe",
+    "normalized_subject": "erofs-utils: lib: refuse xattrs that i_xattr_icount can't describe",
+    "version": 1,
+    "author": "Christian Brauner <brauner@kernel.org>",
+    "date_utc": "2026-12-09T22:01:11+01:00",
+    "lore_url": "https://patch.msgid.link/20261209-uapi16-manifest-v2-2-1f83b72b0894@kernel.org",
+    "message_id": "20261209-uapi16-manifest-v2-2-1f83b72b0894@kernel.org",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "c6cc7173c3d3",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "c6cc7173c3d3"
+    ]
+  },
+  "verdict": "ISSUES_FOUND",
+  "summary_zh": "The patch adds a size guard in erofs_prepare_xattr_ibody() that refuses an xattr ibody larger than 12 + 4 * 65534 = 262148 bytes (the largest the 16-bit i_xattr_icount can describe); the constant is correct (an ibody of exactly 262148 is still built and passes fsck, 262152 is refused) and both prebuilt configurations pass. Two issues were accepted: (F1) the new -ENOSPC return skips the ndir job cleanup, so on the default multithreaded build with assertions enabled mkfs.erofs aborts with SIGABRT in erofs_diskbuf_exit() instead of exiting cleanly; (F2, pre-existing) the guard bounds only the total ibody, so per-entry e_name_len (>255) / e_value_size (>65535) truncation still writes unreadable images with exit 0. F1 was reproduced with a PoC and independently found by the peer; F2 was reproduced and accepted by the peer as an in-scope incomplete fix.",
+  "findings": {
+    "accepted": [
+      {
+        "id": "F1",
+        "severity": "Medium",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "NEW_FEATURE_BUG",
+        "patch_index": 1,
+        "location": "lib/inode.c:1608-1611 (new error return from lib/xattr.c:849-853)",
+        "title": "New oversized-xattr refusal aborts mkfs.erofs (SIGABRT) on multithreaded debug builds",
+        "claim": "The new `if (ret > EROFS_XATTR_IBODY_MAX) return -ENOSPC;` in erofs_prepare_xattr_ibody() is returned from the very top of erofs_mkfs_handle_nondirectory(), before the only cleanup of the inode's diskbuf reservation (the `out:` block of erofs_mkfs_job_write_file(), lib/inode.c:1583-1599). A non-empty file imported from a tar/OCI/S3 source holds a reference on the shared diskbuf stream (erofs_diskbuf_reserve(), lib/tar.c:762, raises the stream count from 1 to 2). In multithreaded mode the worker exits as soon as a job returns non-zero (lib/inode.c:1782-1790), so the queued root DIR_BH job that would have dropped the inode reference (erofs_write_dir_file -> erofs_dirwriter_vfread -> erofs_d_invalidate -> erofs_iput -> erofs_diskbuf_close) never runs, and erofs_diskbuf_exit() trips `DBG_BUGON(erofs_atomic_read(&strm->count) != 1)` (lib/diskbuf.c:143). The input the commit is meant to reject therefore makes mkfs.erofs die with SIGABRT instead of failing cleanly.",
+        "evidence": "lib/xattr.c:849-853 is added by this commit (git show c6cc7173c3d3), so the path does not exist on the parent commit ae79443. lib/inode.c:1608-1611: `ret = erofs_prepare_xattr_ibody(inode, btctx->incremental && IS_ROOT(inode)); if (ret) return ret;` - an early return that precedes erofs_mkfs_job_write_file()'s `out:` cleanup (lib/inode.c:1583-1599, which calls erofs_diskbuf_close(), frees inode->i_diskbuf, clears inode->datasource and closes ctx->fd). Reproduced: `/tmp/repro/build-asan/mkfs/mkfs.erofs --tar=f big.erofs big.tar` (5 x 60000-byte user xattrs on a 6-byte file, ibody 300052) prints the new error and then `diskbuf.c:143: erofs_diskbuf_exit: Assertion ... failed`, exit 134 (core dumped). The same input on /tmp/repro/build-nomt exits 1 cleanly; gdb on that binary shows erofs_diskbuf_close() reached from erofs_iput() <- erofs_d_invalidate() <- erofs_dirwriter_vfread() (the root DIR_BH job, which the MT worker skips after the error) and dbufstrm[0].count == 1 at erofs_diskbuf_exit(). Variants without a diskbuf reservation (same xattrs on an empty file, or on a directory) exit 1 cleanly on the MT build, confirming the mechanism. The exact-boundary cases behave correctly: ibody 262148 builds and passes fsck, ibody 262152 is refused.",
+        "consequence": "On the default multithreaded configuration, any build where DBG_BUGON is active (i.e. not -DNDEBUG, which is every --enable-debug build including the project's ASan/CI configuration used here) turns this new refusal into a SIGABRT + core dump (exit 134) instead of the intended exit 1; the message 'Could not format the device' is never printed. In NDEBUG builds the process exits 1, but the inode and its xattr items are still leaked (ASan: 808 bytes in 12 allocations / 880 bytes in 14 allocations on the empty-file and directory variants) and ctx->fd is not closed for LOCALPATH/REBUILD_BLOB sources. As with every error exit after erofs_diskbuf_init(), a 2 TiB sparse output file is left behind (pre-existing, not specific to this patch).",
+        "repro": {
+          "command": "python3 mktar2.py big.tar file 6 a=60000 b=60000 c=60000 d=60000 e=60000 && /tmp/repro/build-asan/mkfs/mkfs.erofs --tar=f big.erofs big.tar; echo \"exit=$?\"",
+          "base_result": "",
+          "patched_result": "<E> erofs: erofs_prepare_xattr_ibody() Line[850] xattrs of f take 300052 bytes, more than an inode can hold (262148)\nmkfs.erofs: diskbuf.c:143: erofs_diskbuf_exit: Assertion `!(({ typeof(*&strm->count) __n; __atomic_load(&strm->count, &__n, 0); __n;}) != 1)' failed.\nAborted (core dumped)\nexit=134",
+          "files": [
+            {
+              "name": "mktar2.py",
+              "content": "#!/usr/bin/env python3\n\"\"\"tar with one entry; entry kind/file data size and pax xattrs configurable.\nusage: mktar2.py out.tar <kind:file|empty|dir> <datasize> name=size ...\n\"\"\"\nimport sys\nsys.path.insert(0, '/tmp/repro')\n\ndef hdr(name, size, typeflag=b'0', mode=0o644):\n    b = bytearray(512)\n    b[0:len(name)] = name.encode()\n    b[100:107] = b'%07o' % mode\n    b[108:115] = b'%07o' % 0\n    b[116:123] = b'%07o' % 0\n    b[124:135] = b'%011o' % size\n    b[136:147] = b'%011o' % 0\n    b[148:156] = b' ' * 8\n    b[156:157] = typeflag\n    b[257:263] = b'ustar\\x00'\n    b[263:265] = b'00'\n    b[265:271] = b'root  '\n    b[297:303] = b'root  '\n    chk = sum(b)\n    b[148:156] = b'%06o\\x00 ' % chk\n    return bytes(b)\n\ndef pax_rec(kv):\n    n = len(kv) + 3\n    while True:\n        r = b'%d %s\\n' % (n, kv)\n        if len(r) == n:\n            return r\n        n = len(r)\n\nout, kind, datasz = sys.argv[1], sys.argv[2], int(sys.argv[3])\nrecs = b''\nfor a in sys.argv[4:]:\n    k, v = a.split('=')\n    recs += pax_rec(b'SCHILY.xattr.user.' + k.encode() + b'=' + b'A' * int(v))\nblob = bytearray()\nblob += hdr('PaxHeaders.0/f', len(recs), b'x')\nblob += recs + b'\\0' * (-len(recs) % 512)\nif kind == 'dir':\n    blob += hdr('f', 0, b'5', 0o755)\nelse:\n    data = b'hello\\n' + b'B' * max(0, datasz - 6) if datasz else b''\n    blob += hdr('f', len(data))\n    blob += data + b'\\0' * (-len(data) % 512)\nblob += b'\\0' * 1024\nopen(out, 'wb').write(bytes(blob))\n"
+            }
+          ]
+        },
+        "proposed_by": "Both",
+        "audited_by": "Both"
+      },
+      {
+        "id": "F2",
+        "severity": "Low",
+        "evidence_tier": "VERIFIED_POC",
+        "regression_status": "PRE_EXISTING",
+        "patch_index": 1,
+        "location": "lib/xattr.c:849 (new guard) / lib/xattr.c:1037-1043 (erofs_write_xattr_entry)",
+        "title": "Guard bounds only the total ibody; per-entry e_name_len/e_value_size still truncate silently",
+        "claim": "The new guard rejects only ibodies above 262148 bytes, but struct erofs_xattr_entry (include/erofs_fs.h:233-239) has `__u8 e_name_len` and `__le16 e_value_size`, and erofs_write_xattr_entry() (lib/xattr.c:1037-1043) stores `item->len[0] - item->prefix_len` into the 8-bit field and `cpu_to_le16(item->len[1])` into the 16-bit field with no range check, while erofs_prepare_xattr_ibody() sizes the ibody from the untruncated lengths via erofs_next_xattr_align() (lib/xattr.c:800-805). Neither erofs_setxattr()/erofs_vfs_setxattr() (lib/xattr.c:542-591) nor the tar import path (lib/tar.c:347-436) bounds name or value length, so a tar/OCI input with a value > 65535 bytes or a name > 255 bytes still yields an image whose entries do not match the ibody size. Shared xattrs are affected as well, since erofs_write_shared_xattrs() writes entries through the same helper (lib/xattr.c:1109).",
+        "evidence": "Reproduced at HEAD: `/tmp/repro/build-asan/mkfs/mkfs.erofs --tar=f bigval.erofs bigval.tar` (one user.x xattr with a 70000-byte value, ibody 70020) exits 0 and reports 'Build completed'; `/tmp/repro/build-asan/fsck/fsck.erofs bigval.erofs` then prints `<E> erofs: erofs_verify_xattr() Line[421] xattr on-disk corruption: xattr entry beyond xattr_isize @ nid 128` and exits 1. The same holds for a 300-byte xattr name (longname.tar, `@ nid 39`). Both ibodies are far below the new 262148 limit, so the added check cannot catch them. The patch neither introduces nor worsens this: the truncation code is untouched by c6cc7173c3d3.",
+        "consequence": "mkfs.erofs still exits 0 while writing an image that cannot be read back (getxattr()/read() fail or return xattr bytes), which is exactly the failure mode the commit sets out to prevent; the fix is incomplete for tar/OCI-supplied xattrs. Reported as a pre-existing, in-scope observation about the function the commit modifies, not as a regression of this commit.",
+        "repro": {
+          "command": "python3 mktar2.py bigval.tar file 6 a=70000 && python3 mktar2.py longname.tar file 6 $(python3 -c \"print('n'*300)\")=10 && /tmp/repro/build-asan/mkfs/mkfs.erofs --tar=f bigval.erofs bigval.tar >/dev/null 2>&1; echo \"mkfs=$?\"; /tmp/repro/build-asan/fsck/fsck.erofs bigval.erofs; echo \"fsck=$?\"; /tmp/repro/build-asan/mkfs/mkfs.erofs --tar=f longname.erofs longname.tar >/dev/null 2>&1; echo \"mkfs=$?\"; /tmp/repro/build-asan/fsck/fsck.erofs longname.erofs; echo \"fsck=$?\"",
+          "base_result": "",
+          "patched_result": "mkfs=0\n<E> erofs: erofs_verify_xattr() Line[421] xattr on-disk corruption: xattr entry beyond xattr_isize @ nid 128\n<E> erofs: main() Line[1269] Found some filesystem corruption\nfsck=1\nmkfs=0\n<E> erofs: erofs_verify_xattr() Line[421] xattr on-disk corruption: xattr entry beyond xattr_isize @ nid 39\n<E> erofs: main() Line[1269] Found some filesystem corruption\nfsck=1",
+          "files": [
+            {
+              "name": "mktar2.py",
+              "content": "#!/usr/bin/env python3\n\"\"\"tar with one entry; entry kind/file data size and pax xattrs configurable.\nusage: mktar2.py out.tar <kind:file|empty|dir> <datasize> name=size ...\n\"\"\"\nimport sys\nsys.path.insert(0, '/tmp/repro')\n\ndef hdr(name, size, typeflag=b'0', mode=0o644):\n    b = bytearray(512)\n    b[0:len(name)] = name.encode()\n    b[100:107] = b'%07o' % mode\n    b[108:115] = b'%07o' % 0\n    b[116:123] = b'%07o' % 0\n    b[124:135] = b'%011o' % size\n    b[136:147] = b'%011o' % 0\n    b[148:156] = b' ' * 8\n    b[156:157] = typeflag\n    b[257:263] = b'ustar\\x00'\n    b[263:265] = b'00'\n    b[265:271] = b'root  '\n    b[297:303] = b'root  '\n    chk = sum(b)\n    b[148:156] = b'%06o\\x00 ' % chk\n    return bytes(b)\n\ndef pax_rec(kv):\n    n = len(kv) + 3\n    while True:\n        r = b'%d %s\\n' % (n, kv)\n        if len(r) == n:\n            return r\n        n = len(r)\n\nout, kind, datasz = sys.argv[1], sys.argv[2], int(sys.argv[3])\nrecs = b''\nfor a in sys.argv[4:]:\n    k, v = a.split('=')\n    recs += pax_rec(b'SCHILY.xattr.user.' + k.encode() + b'=' + b'A' * int(v))\nblob = bytearray()\nblob += hdr('PaxHeaders.0/f', len(recs), b'x')\nblob += recs + b'\\0' * (-len(recs) % 512)\nif kind == 'dir':\n    blob += hdr('f', 0, b'5', 0o755)\nelse:\n    data = b'hello\\n' + b'B' * max(0, datasz - 6) if datasz else b''\n    blob += hdr('f', len(data))\n    blob += data + b'\\0' * (-len(data) % 512)\nblob += b'\\0' * 1024\nopen(out, 'wb').write(bytes(blob))\n"
+            }
+          ]
+        },
+        "proposed_by": "MiniMax-M4",
+        "audited_by": "DeepSeek-V4.1-Flash"
+      }
+    ],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 1800
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 65,
+      "input_tokens": 124031,
+      "output_tokens": 59161,
+      "cache_read_tokens": 4221440,
+      "cache_creation_tokens": 0,
+      "total_tokens": 183192,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 31,
+      "input_tokens": 60925,
+      "output_tokens": 39128,
+      "cache_read_tokens": 1398848,
+      "cache_creation_tokens": 0,
+      "total_tokens": 100053,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": false,
+  "archived_at": "",
+  "archive_reason": "",
+  "merged_commits": [
+    "c6cc7173c3d3"
+  ]
+}

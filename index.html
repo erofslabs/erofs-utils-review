@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none';" />
+  <title>EROFS (erofs-utils) AI Patch Review Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">EROFS</span>
+        <h1>erofs-utils Patch Review</h1>
+      </div>
+      <div class="topbar-meta">
+        <span id="updated-pill" class="pill muted">Updated: --</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tab-bar" id="tab-bar" role="tablist" aria-label="Dashboard views"></nav>
+
+    <section class="summary-cards" id="summary-cards"></section>
+
+    <section class="toolbar">
+      <div class="filter-chips" id="filter-chips"></div>
+      <input id="search-input" type="search" placeholder="Filter by subject, author, branch..." aria-label="Search patches" />
+    </section>
+
+    <div class="layout">
+      <section class="list-pane" aria-label="Patch series list">
+        <div id="series-list" class="series-list"></div>
+      </section>
+      <section class="detail-pane" aria-label="Patch review details">
+        <div id="detail-panel" class="detail-panel empty-state">
+          Select a patch series from the list to inspect build results, mutually accepted findings, PoC evidence, and peer-review notes.
+        </div>
+      </section>
+    </div>
+
+    <footer class="site-footer">
+      <strong>Disclaimer:</strong> Experimental automated AI pre-review for <code>erofs-utils</code>.
+      Findings are advisory only, may contain false positives or omissions, and require maintainer verification.
+      They do not represent official merge decisions.
+    </footer>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

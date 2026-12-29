@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-28T13:13:05Z",
+  "series": {
+    "id": "20261209-erofs-utils-lib-don-t-truncate-the-size--v1-4a3b80d1",
+    "subject": "erofs-utils: lib: don't truncate the size in EROFS_INODE_XATTR_ICOUNT()",
+    "normalized_subject": "erofs-utils: lib: don't truncate the size in erofs_inode_xattr_icount()",
+    "version": 1,
+    "author": "Christian Brauner <brauner@kernel.org>",
+    "date_utc": "2026-12-09T22:01:10+01:00",
+    "lore_url": "https://patch.msgid.link/20261209-uapi16-manifest-v2-1-1f83b72b0894@kernel.org",
+    "message_id": "20261209-uapi16-manifest-v2-1-1f83b72b0894@kernel.org",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "c6cc7173c3d3",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "ae79443af39a"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The patch removes the erroneous le16_to_cpu() zero-check in EROFS_INODE_XATTR_ICOUNT() so that an xattr ibody whose size is a non-zero multiple of 64 KiB no longer gets i_xattr_icount 0; the sole caller passes a host-endian unsigned int, so the change is correct. Both precheck builds (mt-asan, nomt) pass at current experimental HEAD (c6cc7173c3d3), and a 65536-byte ibody now yields on-disk icount 16382 (dump.erofs reports 'Xattr size: 65536', fsck.erofs passes). No defects remain on HEAD: the follow-up c6cc717 caps the ibody at 262148 bytes, which closes the residual u16 truncation of icount; Primary and Peer independently found no issues.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 728
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 11,
+      "input_tokens": 43034,
+      "output_tokens": 13108,
+      "cache_read_tokens": 280064,
+      "cache_creation_tokens": 0,
+      "total_tokens": 56142,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 12,
+      "input_tokens": 43734,
+      "output_tokens": 37652,
+      "cache_read_tokens": 498688,
+      "cache_creation_tokens": 0,
+      "total_tokens": 81386,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-28T13:13:05Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "ae79443af39a"
+  ]
+}

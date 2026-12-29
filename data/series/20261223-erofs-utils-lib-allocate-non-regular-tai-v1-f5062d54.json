@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-26T13:07:17Z",
+  "series": {
+    "id": "20261223-erofs-utils-lib-allocate-non-regular-tai-v1-f5062d54",
+    "subject": "[PATCH] erofs-utils: lib: allocate non-regular tail data on main device",
+    "normalized_subject": "erofs-utils: lib: allocate non-regular tail data on main device",
+    "version": 1,
+    "author": "Fengze Liu <fengzeliu@tencent.com>",
+    "date_utc": "2026-12-23T09:10:20Z",
+    "lore_url": "https://lore.kernel.org/linux-erofs/tencent_76EC54364FC316A425F73E2AAD556DBED509@qq.com/T/#u",
+    "message_id": "tencent_76EC54364FC316A425F73E2AAD556DBED509@qq.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "84af3c8d5ddb",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "26d470d6e055"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The one-line change in erofs_write_tail_end() (lib/inode.c:1187) keeps tail-end blocks of non-regular inodes on the main device (device 0) instead of params->ddev_id_def, restoring the pre-54dd7ebd10b5 behaviour and matching the sibling call sites in lib/inode.c:747 and lib/compress.c:2030. Both precheck builds (mt-asan, nomt) passed on current experimental HEAD (84af3c8d5ddb) and no later commit touches lib/inode.c. No defects were found by either reviewer; a blobdev build confirmed that directory and symlink tail blocks land on device 0 while regular-file data stays on the blob device, with dump.erofs and fsck.erofs reading the image cleanly.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 0
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 724
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 26,
+      "input_tokens": 40685,
+      "output_tokens": 15362,
+      "cache_read_tokens": 1000704,
+      "cache_creation_tokens": 0,
+      "total_tokens": 56047,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 39,
+      "input_tokens": 120414,
+      "output_tokens": 64395,
+      "cache_read_tokens": 3206784,
+      "cache_creation_tokens": 0,
+      "total_tokens": 184809,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-26T13:07:17Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "26d470d6e055"
+  ]
+}

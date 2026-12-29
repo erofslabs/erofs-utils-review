@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "reviewed_at_utc": "2026-12-29T04:41:47Z",
+  "series": {
+    "id": "20261204-erofs-utils-lib-let-threads-format-error-v1-340edb58",
+    "subject": "erofs-utils: lib: let threads format error texts at the same time",
+    "normalized_subject": "erofs-utils: lib: let threads format error texts at the same time",
+    "version": 1,
+    "author": "Mikhail Malyshev <mike.malyshev@gmail.com>",
+    "date_utc": "2026-12-04T08:32:04Z",
+    "lore_url": "https://patch.msgid.link/20261204083218.1068082-3-mike.malyshev@gmail.com",
+    "message_id": "20261204083218.1068082-3-mike.malyshev@gmail.com",
+    "patch_count": 1
+  },
+  "apply_and_build": {
+    "base_branch": "experimental HEAD (merged)",
+    "base_commit": "3a167ffbf22b",
+    "git_am_status": "clean",
+    "git_am_error": "",
+    "builds": [
+      {
+        "name": "mt-asan",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      },
+      {
+        "name": "nomt",
+        "status": "pass",
+        "warnings": 0,
+        "log_excerpt": ""
+      }
+    ],
+    "merged_commits": [
+      "7b37cd5fc195"
+    ]
+  },
+  "verdict": "CLEAN",
+  "summary_zh": "The commit turns erofs_strerror() into a function-like macro that formats into a caller-owned 256-byte buffer (C compound literal / C++ temporary), removing the shared static buffer; no follow-up commit touches include/erofs/err.h, so the file is unchanged on current experimental HEAD and both precheck builds pass. No defects found: all 66 in-tree callers pass the result straight into a printing call, the macro evaluates its argument once, and the header compiles cleanly in C++11/C++17 with g++ and clang++ under -Wall -Wextra -Werror. The only peer proposal (residual strerror() thread-safety on libcs with a shared buffer for unknown errnos) was rejected as a non-defect hardening note: it is not a regression, the prebuilt glibc 2.39 showed 0 mismatches in a two-thread stress test even for unknown errnos, and the threaded callers only pass standard errnos.",
+  "findings": {
+    "accepted": [],
+    "disputed": [],
+    "rejected_count": 1
+  },
+  "peer_review_meta": {
+    "review_mode": "peer",
+    "primary_model": "MiniMax-M4",
+    "peer_model": "DeepSeek-V4.1-Flash",
+    "rounds": 1,
+    "fallback_used": false,
+    "fallback_reason": "",
+    "duration_sec": 313
+  },
+  "usage": {
+    "primary": {
+      "display_name": "MiniMax-M4",
+      "requests": 12,
+      "input_tokens": 42054,
+      "output_tokens": 14769,
+      "cache_read_tokens": 316416,
+      "cache_creation_tokens": 0,
+      "total_tokens": 56823,
+      "blocked_requests": 0,
+      "errors": 0
+    },
+    "peer": {
+      "display_name": "DeepSeek-V4.1-Flash",
+      "requests": 7,
+      "input_tokens": 23831,
+      "output_tokens": 20292,
+      "cache_read_tokens": 169792,
+      "cache_creation_tokens": 0,
+      "total_tokens": 44123,
+      "blocked_requests": 0,
+      "errors": 0
+    }
+  },
+  "archived": true,
+  "archived_at": "2026-12-29T04:41:47Z",
+  "archive_reason": "merged_clean",
+  "merged_commits": [
+    "7b37cd5fc195"
+  ]
+}
